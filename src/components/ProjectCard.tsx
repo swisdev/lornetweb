@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion'
-import { ArrowUpRight, Bookmark, Eye } from 'lucide-react'
+import { ArrowUpRight, Bookmark, Eye, Pencil, Trash2 } from 'lucide-react'
 import { ACCENT_THEMES } from '../lib/constants'
 import { extractHostname, formatCompactNumber } from '../lib/format'
 import type { Project, ProjectPingInfo } from '../types/lornet'
@@ -81,9 +81,12 @@ interface ProjectCardProps {
   ping: ProjectPingInfo | undefined
   index: number
   isBookmarked: boolean
+  canManage?: boolean
   onToggleBookmark: () => void
   onInspect: () => void
   onLaunch: () => void
+  onEdit?: () => void
+  onDelete?: () => void
 }
 
 export function ProjectCard({
@@ -91,9 +94,12 @@ export function ProjectCard({
   ping,
   index,
   isBookmarked,
+  canManage = false,
   onToggleBookmark,
   onInspect,
   onLaunch,
+  onEdit,
+  onDelete,
 }: ProjectCardProps) {
   return (
     <motion.div
@@ -132,21 +138,45 @@ export function ProjectCard({
               {project.category}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={onToggleBookmark}
-            aria-label={isBookmarked ? 'Remove bookmark' : 'Bookmark project'}
-            className={`cursor-pointer rounded-lg border p-1.5 transition active:scale-90 ${
-              isBookmarked
-                ? 'border-indigo-300/35 bg-indigo-400/18 text-indigo-100'
-                : 'border-white/8 bg-white/[0.03] text-slate-400 hover:border-white/18 hover:text-slate-100'
-            }`}
-          >
-            <Bookmark
-              className="h-3.5 w-3.5"
-              fill={isBookmarked ? 'currentColor' : 'none'}
-            />
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            {canManage && onEdit && (
+              <button
+                type="button"
+                onClick={onEdit}
+                aria-label={`Edit ${project.title}`}
+                title="Edit website"
+                className="cursor-pointer rounded-lg border border-white/8 bg-white/[0.03] p-1.5 text-slate-400 transition hover:border-white/20 hover:bg-white/10 hover:text-white active:scale-90"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
+            )}
+            {canManage && onDelete && (
+              <button
+                type="button"
+                onClick={onDelete}
+                aria-label={`Remove ${project.title}`}
+                title="Remove website"
+                className="cursor-pointer rounded-lg border border-rose-400/18 bg-rose-500/8 p-1.5 text-rose-300 transition hover:border-rose-400/40 hover:bg-rose-500/18 hover:text-rose-100 active:scale-90"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onToggleBookmark}
+              aria-label={isBookmarked ? 'Remove bookmark' : 'Bookmark project'}
+              className={`cursor-pointer rounded-lg border p-1.5 transition active:scale-90 ${
+                isBookmarked
+                  ? 'border-indigo-300/35 bg-indigo-400/18 text-indigo-100'
+                  : 'border-white/8 bg-white/[0.03] text-slate-400 hover:border-white/18 hover:text-slate-100'
+              }`}
+            >
+              <Bookmark
+                className="h-3.5 w-3.5"
+                fill={isBookmarked ? 'currentColor' : 'none'}
+              />
+            </button>
+          </div>
         </div>
 
         {/* Live ping response line */}

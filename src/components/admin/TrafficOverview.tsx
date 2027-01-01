@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   Clock3,
   Globe2,
+  Plus,
   Radio,
   RefreshCw,
   Users,
@@ -27,6 +28,7 @@ import { useLornet } from '../../context/LornetContext'
 import { formatDuration, formatRelativeTime } from '../../lib/format'
 import { calculateOverallUptime } from '../../services/lornetService'
 import { AnimatedNumber, GlassCard } from '../GlassPrimitives'
+import { WebsiteFormModal } from '../WebsiteFormModal'
 
 type RangeKey = '24h' | '7d' | '30d'
 
@@ -79,8 +81,10 @@ export function TrafficOverview() {
     pingAllProjects,
     activityLog,
     setAdminTab,
+    createProject,
   } = useLornet()
   const [range, setRange] = useState<RangeKey>('7d')
+  const [addModalOpen, setAddModalOpen] = useState(false)
   const [nowMs, setNowMs] = useState<number>(() => Date.now())
 
   useEffect(() => {
@@ -257,6 +261,15 @@ export function TrafficOverview() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setAddModalOpen(true)}
+            className="glass-btn-primary inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add Website
+          </button>
+
           <button
             type="button"
             onClick={() => void pingAllProjects(true)}
@@ -592,6 +605,13 @@ export function TrafficOverview() {
           </div>
         </GlassCard>
       </div>
+
+      <WebsiteFormModal
+        open={addModalOpen}
+        editing={null}
+        onClose={() => setAddModalOpen(false)}
+        onSubmit={createProject}
+      />
     </div>
   )
 }

@@ -1,11 +1,13 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { Bookmark, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react'
+import { Bookmark, Plus, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useLornet } from '../context/LornetContext'
 import { PROJECT_CATEGORIES } from '../lib/constants'
 import type { Project, ProjectCategory } from '../types/lornet'
+import { ConfirmModal } from './GlassPrimitives'
 import { ProjectCard } from './ProjectCard'
 import { ProjectPreviewModal } from './ProjectPreviewModal'
+import { WebsiteFormModal } from './WebsiteFormModal'
 
 type SortOption = 'featured' | 'visits' | 'recent' | 'name'
 
@@ -20,6 +22,11 @@ export function ProjectHub() {
     toggleBookmark,
     recordActivity,
     recordProjectLaunch,
+    canAccessAdmin,
+    createProject,
+    updateProject,
+    setProjectStatus,
+    deleteProject,
   } = useLornet()
 
   const [query, setQuery] = useState('')
@@ -27,6 +34,9 @@ export function ProjectHub() {
   const [savedOnly, setSavedOnly] = useState(false)
   const [sortBy, setSortBy] = useState<SortOption>('featured')
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [formOpen, setFormOpen] = useState(false)
+  const [editing, setEditing] = useState<Project | null>(null)
+  const [pendingDelete, setPendingDelete] = useState<Project | null>(null)
 
   const selected: Project | null = useMemo(
     () => (selectedId ? projects.find((p) => p.id === selectedId) ?? null : null),
@@ -110,19 +120,32 @@ export function ProjectHub() {
             </p>
           </div>
 
-          <div className="flex items-center gap-2 self-start sm:self-auto">
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+            {canAccessAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditing(null)
+                  setFormOpen(true)
+                }}
+                className="glass-btn-primary inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add Website
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void pingAllProjects(true)}
               disabled={isPingingAll || projects.length === 0}
-              className="glass-btn-secondary inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50"
+              className="glass-btn-secondary inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50"
             >
               <RefreshCw
                 className={`h-3 w-3 ${isPingingAll ? 'animate-spin' : ''}`}
               />
               {isPingingAll ? 'Checking…' : 'Ping All'}
             </button>
-            <span className="glass-pill rounded-full px-3 py-1 font-mono text-xs text-slate-300 tabular-nums">
+            <span className="glass-pill rounded-full px-3 py-1.5 font-mono text-xs text-slate-300 tabular-nums">
               {filtered.length} of {projects.length} shown
             </span>
           </div>
@@ -243,6 +266,7 @@ export function ProjectHub() {
                   ping={pingMap[project.id]}
                   index={index}
                   isBookmarked={bookmarks.includes(project.id)}
+                  canManage={canAccessAdmin}
                   onToggleBookmark={() => toggleBookmark(project.id)}
                   onInspect={() => {
                     setSelectedId(project.id)
@@ -253,6 +277,11 @@ export function ProjectHub() {
                     )
                   }}
                   onLaunch={() => recordProjectLaunch(project, 'directory card')}
+                  onEdit={() => {
+                    setEditing(project)
+                    setFormOpen(true)
+                  }}
+                  onDelete={() => setPendingDelete(project)}
                 />
               ))}
             </AnimatePresence>
@@ -290,6 +319,7 @@ export function ProjectHub() {
       <ProjectPreviewModal
         project={selected}
         ping={selected ? pingMap[selected.id] : undefined}
+        canManage={canAccessAdmin}
         onClose={() => setSelectedId(null)}
         isBookmarked={selected ? bookmarks.includes(selected.id) : false}
         onToggleBookmark={() => {
@@ -300,6 +330,44 @@ export function ProjectHub() {
         }}
         onLaunch={() => {
           if (selected) recordProjectLaunch(selected, 'details modal')
+        }}
+        onStatusChange={(status) => {
+          if (selected) setProjectStatus(selected.id, status)
+        }}
+        onEdit={() => {
+          if (!selected) return
+          const target = selected
+          setSelectedId(null)
+          setEditing(target)
+          setFormOpen(true)
+        }}
+        onDelete={() => {
+          if (!selected) return
+          const target = selected
+          setSelectedId(null)
+          setPendingDelete(target)
+        }}
+      />
+
+      <WebsiteFormModal
+        open={formOpen}
+        editing={editing}
+        onClose={() => setFormOpen(false)}
+        onSubmit={(draft) =>
+          editing ? updateProject(editing.id, draft) : createProject(draft)
+        }
+      />
+
+      <ConfirmModal
+        open={Boolean(pendingDelete)}
+        title={`Remove "${pendingDelete?.title ?? ''}"?`}
+        description="This removes the website from the Lornet directory and clears its ping history."
+        confirmLabel="Remove Website"
+        tone="danger"
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (pendingDelete) deleteProject(pendingDelete.id)
+          setPendingDelete(null)
         }}
       />
     </section>

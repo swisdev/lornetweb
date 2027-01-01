@@ -5,35 +5,45 @@ import {
   Bookmark,
   Calendar,
   Globe2,
+  Pencil,
   RefreshCw,
   Shield,
+  Trash2,
   X,
 } from 'lucide-react'
 import { useEffect } from 'react'
-import { ACCENT_THEMES } from '../lib/constants'
+import { ACCENT_THEMES, PROJECT_STATUSES } from '../lib/constants'
 import { extractHostname, formatRelativeTime } from '../lib/format'
 import { calculateProjectUptime } from '../services/lornetService'
-import type { Project, ProjectPingInfo } from '../types/lornet'
+import type { Project, ProjectPingInfo, ProjectStatus } from '../types/lornet'
 import { PingBadge, StatusBadge } from './GlassPrimitives'
 
 interface ProjectPreviewModalProps {
   project: Project | null
   ping: ProjectPingInfo | undefined
+  canManage?: boolean
   onClose: () => void
   isBookmarked: boolean
   onToggleBookmark: () => void
   onPingNow: () => void
   onLaunch: () => void
+  onStatusChange?: (status: ProjectStatus) => void
+  onEdit?: () => void
+  onDelete?: () => void
 }
 
 export function ProjectPreviewModal({
   project,
   ping,
+  canManage = false,
   onClose,
   isBookmarked,
   onToggleBookmark,
   onPingNow,
   onLaunch,
+  onStatusChange,
+  onEdit,
+  onDelete,
 }: ProjectPreviewModalProps) {
   useEffect(() => {
     if (!project) return
@@ -213,21 +223,66 @@ export function ProjectPreviewModal({
               )}
 
               <div className="mt-6 flex flex-col-reverse gap-2.5 border-t border-white/[0.08] pt-5 sm:flex-row sm:items-center sm:justify-between">
-                <button
-                  type="button"
-                  onClick={onToggleBookmark}
-                  className={`inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-medium transition active:scale-[0.98] ${
-                    isBookmarked
-                      ? 'border-indigo-300/35 bg-indigo-400/18 text-indigo-100'
-                      : 'border-white/12 bg-white/[0.04] text-slate-200 hover:bg-white/[0.09]'
-                  }`}
-                >
-                  <Bookmark
-                    className="h-4 w-4"
-                    fill={isBookmarked ? 'currentColor' : 'none'}
-                  />
-                  {isBookmarked ? 'Bookmarked' : 'Save Bookmark'}
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onToggleBookmark}
+                    className={`inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-medium transition active:scale-[0.98] ${
+                      isBookmarked
+                        ? 'border-indigo-300/35 bg-indigo-400/18 text-indigo-100'
+                        : 'border-white/12 bg-white/[0.04] text-slate-200 hover:bg-white/[0.09]'
+                    }`}
+                  >
+                    <Bookmark
+                      className="h-3.5 w-3.5"
+                      fill={isBookmarked ? 'currentColor' : 'none'}
+                    />
+                    {isBookmarked ? 'Saved' : 'Save'}
+                  </button>
+
+                  {canManage && onStatusChange && (
+                    <select
+                      value={project.status}
+                      aria-label={`Change status for ${project.title}`}
+                      onChange={(e) =>
+                        onStatusChange(e.target.value as ProjectStatus)
+                      }
+                      className="glass-input h-8.5 cursor-pointer rounded-xl px-2.5 text-xs font-medium text-slate-100"
+                    >
+                      {PROJECT_STATUSES.map((status) => (
+                        <option
+                          key={status}
+                          value={status}
+                          className="bg-[#0c111d]"
+                        >
+                          {status}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+
+                  {canManage && onEdit && (
+                    <button
+                      type="button"
+                      onClick={onEdit}
+                      className="glass-btn-secondary inline-flex h-8.5 cursor-pointer items-center gap-1.5 rounded-xl px-3 text-xs font-medium"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      Edit
+                    </button>
+                  )}
+
+                  {canManage && onDelete && (
+                    <button
+                      type="button"
+                      onClick={onDelete}
+                      className="inline-flex h-8.5 cursor-pointer items-center gap-1.5 rounded-xl border border-rose-400/25 bg-rose-500/10 px-3 text-xs font-medium text-rose-200 transition hover:bg-rose-500/20"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Remove
+                    </button>
+                  )}
+                </div>
 
                 <a
                   href={project.url}
