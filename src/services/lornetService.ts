@@ -16,6 +16,27 @@ import type {
   ProjectPingInfo,
   UserRole,
 } from '../types/lornet'
+import { supabase } from './supabase'
+
+export async function signInWithPassword(email: string, password: string) {
+  return supabase.auth.signInWithPassword({ email, password })
+}
+
+export async function signUpWithPassword(email: string, password: string, displayName: string) {
+  return supabase.auth.signUp({
+    email,
+    password,
+    options: {
+      emailRedirectTo: `${window.location.origin}${window.location.pathname}`,
+      data: { display_name: displayName },
+    },
+  })
+}
+
+export async function signOutFromSupabase(): Promise<void> {
+  const { error } = await supabase.auth.signOut()
+  if (error) throw error
+}
 
 const PING_TIMEOUT_MS = 6500
 const MAX_PING_HISTORY = 24
@@ -58,23 +79,93 @@ export function saveProjects(projects: Project[]): void {
   safeWrite(STORAGE_KEYS.projects, projects)
 }
 
+export async function saveSharedProject(project: Project): Promise<void> {
+  const { error } = await supabase.from('lornet_projects').upsert(toProjectRow(project))
+  if (error) throw error
+}
+
+function toProjectRow(project: Project) {
+  return {
+    id: project.id,
+    slug: project.slug,
+    title: project.title,
+    url: project.url,
+    description: project.description,
+    category: project.category,
+    status: project.status,
+    tags: project.tags,
+    accent: project.accent,
+    featured: project.featured ?? false,
+    version: project.version,
+    visits: project.visits,
+    created_at: project.createdAt,
+    updated_at: project.updatedAt,
+  }
+}
+
+function fromProjectRow(row: Record<string, unknown>): Project {
+  return {
+    id: String(row.id),
+    slug: String(row.slug),
+    title: String(row.title),
+    url: String(row.url),
+    description: String(row.description ?? ''),
+    category: row.category as Project['category'],
+    status: row.status as Project['status'],
+    tags: Array.isArray(row.tags) ? row.tags.map(String) : [],
+    accent: row.accent as Project['accent'],
+    featured: Boolean(row.featured),
+    version: String(row.version ?? 'v1.0'),
+    visits: Number(row.visits ?? 0),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  }
+}
+
+export async function fetchSharedProjects(): Promise<Project[]> {
+  const { data, error } = await supabase.from('lornet_projects').select('*').order('created_at')
+  if (error) throw error
+  return (data ?? []).map((row) => fromProjectRow(row as Record<string, unknown>))
+}
+
+export async function deleteSharedProject(id: string): Promise<void> {
+  const { error } = await supabase.from('lornet_projects').delete().eq('id', id)
+  if (error) throw error
+}
+
 export function loadAdminGrants(): AdminGrant[] {
-  const stored = safeRead<AdminGrant[]>(STORAGE_KEYS.admins, INITIAL_ADMIN_GRANTS)
-  const others = stored.filter((entry) => !isOwnerEmail(entry.email))
-  const ownerSeed =
-    stored.find((entry) => isOwnerEmail(entry.email)) ?? INITIAL_ADMIN_GRANTS[0]
+  return [{ ...INITIAL_ADMIN_GRANTS[0], email: OWNER_EMAIL, role: 'owner' }]
+}
+
+export async function fetchSharedAdminGrants(): Promise<AdminGrant[]> {
+  const { data, error } = await supabase.from('lornet_admin_grants').select('*').order('email')
+  if (error) {
+    if (error.code === '42501') return loadAdminGrants()
+    throw error
+  }
+  const remote = (data ?? []).map((row) => ({
+    id: String(row.email),
+    email: String(row.email),
+    label: String(row.label),
+    grantedBy: String(row.granted_by),
+    grantedAt: String(row.granted_at),
+    lastActiveAt: String(row.last_active_at),
+    role: 'admin' as const,
+  }))
   return [
-    {
-      ...ownerSeed,
-      email: OWNER_EMAIL,
-      role: 'owner',
-    },
-    ...others.map((entry) => ({
-      ...entry,
-      email: normalizeEmail(entry.email),
-      role: 'admin' as const,
-    })),
+    { ...INITIAL_ADMIN_GRANTS[0], email: OWNER_EMAIL, role: 'owner' },
+    ...remote.filter((entry) => !isOwnerEmail(entry.email)),
   ]
+}
+
+export async function grantSharedAdmin(email: string, label = 'Admin'): Promise<void> {
+  const { error } = await supabase.rpc('lornet_grant_admin', { p_email: email, p_label: label })
+  if (error) throw error
+}
+
+export async function revokeSharedAdmin(email: string): Promise<void> {
+  const { error } = await supabase.rpc('lornet_revoke_admin', { p_email: email })
+  if (error) throw error
 }
 
 export function saveAdminGrants(admins: AdminGrant[]): void {
@@ -83,6 +174,67 @@ export function saveAdminGrants(admins: AdminGrant[]): void {
 
 export function loadActivityLog(): ActivityLogEntry[] {
   return safeRead<ActivityLogEntry[]>(STORAGE_KEYS.activity, INITIAL_ACTIVITY_LOG)
+}
+
+export async function fetchSharedActivityLog(): Promise<ActivityLogEntry[]> {
+  const { data, error } = await supabase
+    .from('lornet_activity_log')
+    .select('*')
+    .order('timestamp', { ascending: false })
+    .limit(500)
+  if (error) {
+    if (error.code === '42501') return []
+    throw error
+  }
+  return (data ?? []).map((row) => ({
+    id: String(row.id),
+    userIdentifier: String(row.user_identifier),
+    isGuest: Boolean(row.is_guest),
+    accountStatus: row.account_status as UserRole,
+    timestamp: String(row.timestamp),
+    pageOrProject: String(row.page_or_project),
+    action: row.action as ActivityLogEntry['action'],
+    details: String(row.details ?? ''),
+    sessionDurationSec: Number(row.session_duration_sec ?? 1),
+    referrer: String(row.referrer ?? 'Direct'),
+    device: row.device as ActivityLogEntry['device'],
+  }))
+}
+
+export async function recordSharedActivity(entry: Omit<ActivityLogEntry, 'id' | 'userIdentifier' | 'isGuest' | 'accountStatus' | 'timestamp'>): Promise<void> {
+  const { error } = await supabase.rpc('lornet_record_activity', {
+    p_guest_id: getOrCreateGuestSessionId(),
+    p_page_or_project: entry.pageOrProject,
+    p_action: entry.action,
+    p_details: entry.details,
+    p_session_duration_sec: entry.sessionDurationSec,
+    p_referrer: entry.referrer,
+    p_device: entry.device,
+  })
+  if (error) console.error('Could not record Lornet activity:', error.message)
+}
+
+export async function recordSharedProjectLaunch(id: string): Promise<void> {
+  const { error } = await supabase.rpc('lornet_record_launch', { p_project_id: id })
+  if (error) console.error('Could not record Lornet project launch:', error.message)
+}
+
+export async function toggleSharedBookmark(projectId: string, saved: boolean): Promise<void> {
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return
+  const query = saved
+    ? supabase.from('lornet_bookmarks').insert({ user_id: user.id, project_id: projectId })
+    : supabase.from('lornet_bookmarks').delete().eq('user_id', user.id).eq('project_id', projectId)
+  const { error } = await query
+  if (error && error.code !== '23505') console.error('Could not sync bookmark:', error.message)
+}
+
+export async function fetchSharedBookmarks(): Promise<string[]> {
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return []
+  const { data, error } = await supabase.from('lornet_bookmarks').select('project_id').eq('user_id', user.id)
+  if (error) throw error
+  return (data ?? []).map((row) => String(row.project_id))
 }
 
 export function saveActivityLog(entries: ActivityLogEntry[]): void {

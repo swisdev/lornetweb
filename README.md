@@ -1,32 +1,23 @@
-# React + TypeScript + Vite
+# Lornet
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Lornet is a Vite and React project hub hosted on GitHub Pages. Supabase provides shared email/password accounts, project data, admin roles, activity logs, bookmarks, and realtime updates.
 
-Currently, two official plugins are available:
+## Local development
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+1. Copy `.env.example` to `.env.local`.
+2. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` from the Supabase project.
+3. Run `npm install` and `npm run dev`.
 
-## React Compiler
+The publishable key is designed for browser use. Database access is protected by the policies in `supabase/migrations/20270101000000_lornet_backend.sql`; never add a service-role key to the frontend.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Supabase setup
 
-## Expanding the Oxlint configuration
+The Supabase project is connected to this GitHub repository. The migration in `supabase/migrations/` creates the shared tables and access policies and seeds the initial project list. Merging it to `main` applies it to the production database.
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
+In Supabase, set **Authentication → URL Configuration → Site URL** and add `https://swisdev.github.io/lornetweb/` to the redirect URLs so email confirmation returns to Lornet.
 
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
-```
+The account `lolfaw99@gmail.com` receives Owner permissions based on the authenticated email claim. Create that account through Lornet’s sign-up form after the migration is applied. The old browser-local account cannot be migrated; its password hash is not a Supabase account.
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+## Build and deploy
+
+`npm run build` creates the static app in `dist/`. GitHub Actions publishes that folder to GitHub Pages on pushes to `main`.

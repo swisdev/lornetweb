@@ -19,27 +19,37 @@ import {
   appendPingHistory,
   detectDeviceType,
   detectReferrerLabel,
+  deleteSharedProject,
+  fetchSharedActivityLog,
+  fetchSharedAdminGrants,
+  fetchSharedBookmarks,
+  fetchSharedProjects,
   getOrCreateGuestSessionId,
+  grantSharedAdmin,
   loadActivityLog,
   loadAdminGrants,
   loadBannerDismissed,
   loadBookmarks,
-  loadCredentials,
   loadPingMap,
   loadProjects,
-  loadStoredSessionEmail,
   pingWebsite,
-  registerCredential,
+  recordSharedActivity,
+  recordSharedProjectLaunch,
+  revokeSharedAdmin,
   resolveUserRole,
+  signInWithPassword,
+  signOutFromSupabase,
+  signUpWithPassword,
   saveActivityLog,
   saveAdminGrants,
   saveBannerDismissed,
   saveBookmarks,
+  saveSharedProject,
   savePingMap,
   saveProjects,
-  saveStoredSessionEmail,
-  verifyCredential,
+  toggleSharedBookmark,
 } from '../services/lornetService'
+import { supabase } from '../services/supabase'
 import type {
   ActivityActionType,
   ActivityLogEntry,
@@ -161,9 +171,8 @@ export function LornetProvider({ children }: { children: ReactNode }) {
     loadPingMap(),
   )
   const [isPingingAll, setIsPingingAll] = useState(false)
-  const [sessionEmail, setSessionEmail] = useState<string | null>(() =>
-    loadStoredSessionEmail(),
-  )
+  const [sessionEmail, setSessionEmail] = useState<string | null>(null)
+  const [authDisplayName, setAuthDisplayName] = useState<string | undefined>()
   const [view, setViewState] = useState<AppView>('hub')
   const [adminTab, setAdminTab] = useState<AdminTab>('overview')
   const [authModalOpen, setAuthModalOpen] = useState(false)
@@ -180,19 +189,65 @@ export function LornetProvider({ children }: { children: ReactNode }) {
   }, [])
 
   useEffect(() => {
+    let active = true
+    const applyAuthSession = (authSession: { user?: { email?: string; user_metadata?: Record<string, unknown> } } | null) => {
+      if (!active) return
+      setSessionEmail(authSession?.user?.email ? normalizeEmail(authSession.user.email) : null)
+      const name = authSession?.user?.user_metadata?.display_name
+      setAuthDisplayName(typeof name === 'string' && name.trim() ? name.trim() : undefined)
+    }
+
+    void supabase.auth.getSession().then(({ data }) => applyAuthSession(data.session))
+    const { data: authListener } = supabase.auth.onAuthStateChange((_event, authSession) => {
+      applyAuthSession(authSession)
+    })
+
+    void Promise.all([
+      fetchSharedProjects(),
+      fetchSharedAdminGrants(),
+      fetchSharedActivityLog(),
+    ]).then(([remoteProjects, remoteAdmins, remoteActivity]) => {
+      if (!active) return
+      if (remoteProjects.length > 0) setProjects(remoteProjects)
+      setAdmins(remoteAdmins)
+      setActivityLog(remoteActivity)
+    }).catch((error: unknown) => {
+      console.error('Could not load shared Lornet data:', error)
+    })
+
+    const channel = supabase
+      .channel('lornet-shared-state')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'lornet_projects' }, () => {
+        void fetchSharedProjects().then((rows) => { if (active) setProjects(rows) })
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'lornet_admin_grants' }, () => {
+        void fetchSharedAdminGrants().then((rows) => { if (active) setAdmins(rows) })
+      })
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'lornet_activity_log' }, () => {
+        void fetchSharedActivityLog().then((rows) => { if (active) setActivityLog(rows) })
+      })
+      .subscribe()
+
+    return () => {
+      active = false
+      authListener.subscription.unsubscribe()
+      void supabase.removeChannel(channel)
+    }
+  }, [])
+
+  useEffect(() => {
     projectsRef.current = projects
   }, [projects])
 
   const session = useMemo<UserSession>(() => {
     if (!sessionEmail) return buildGuestSession(guestSessionId)
-    const savedName = loadCredentials()[normalizeEmail(sessionEmail)]?.displayName
     return buildAuthSession(
       sessionEmail,
       admins,
       guestSessionId,
-      savedName || undefined,
+      authDisplayName,
     )
-  }, [sessionEmail, admins, guestSessionId])
+  }, [sessionEmail, admins, guestSessionId, authDisplayName])
 
   const bookmarkScope = session.email ?? session.sessionId
   const [bookmarksMap, setBookmarksMap] = useState<Record<string, string[]>>(() => ({
@@ -203,8 +258,25 @@ export function LornetProvider({ children }: { children: ReactNode }) {
     [bookmarksMap, bookmarkScope],
   )
 
+  useEffect(() => {
+    const email = session.email
+    if (!email) return
+    void fetchSharedBookmarks().then((ids) => {
+      setBookmarksMap((prev) => ({ ...prev, [email]: ids }))
+      saveBookmarks(email, ids)
+    }).catch((error: unknown) => console.error('Could not load shared bookmarks:', error))
+  }, [session.email])
+
   const canAccessAdmin = session.role === 'owner' || session.role === 'admin'
   const isOwner = session.role === 'owner'
+
+  useEffect(() => {
+    if (!sessionEmail) return
+    void fetchSharedAdminGrants().then(setAdmins).catch((error: unknown) => console.error('Could not refresh admin roles:', error))
+    if (canAccessAdmin) {
+      void fetchSharedActivityLog().then(setActivityLog).catch((error: unknown) => console.error('Could not refresh activity log:', error))
+    }
+  }, [sessionEmail, canAccessAdmin])
 
   const effectiveView: AppView = canAccessAdmin ? view : 'hub'
   const effectiveAdminTab: AdminTab =
@@ -241,6 +313,7 @@ export function LornetProvider({ children }: { children: ReactNode }) {
         referrer: detectReferrerLabel(),
         device: detectDeviceType(),
       }
+      void recordSharedActivity(entry)
       setActivityLog((prev) => {
         const next = [entry, ...prev].slice(0, 250)
         saveActivityLog(next)
@@ -267,6 +340,7 @@ export function LornetProvider({ children }: { children: ReactNode }) {
       referrer: detectReferrerLabel(),
       device: detectDeviceType(),
     }
+    void recordSharedActivity(entry)
     setActivityLog((prev) => {
       const next = [entry, ...prev].slice(0, 250)
       saveActivityLog(next)
@@ -304,6 +378,18 @@ export function LornetProvider({ children }: { children: ReactNode }) {
     // (preserve deliberate manual statuses like Maintenance, Beta, and Archived,
     // and avoid flipping sites to Down when the user's browser itself is offline)
     if (result.label !== 'Browser offline') {
+      if (canAccessAdmin) {
+        const current = projectsRef.current.find((item) => item.id === projectId)
+        if (current && ['Up', 'Live', 'Down'].includes(current.status)) {
+          const nextStatus: ProjectStatus = result.ok
+            ? current.status === 'Live' ? 'Live' : 'Up'
+            : 'Down'
+          if (current.status !== nextStatus) {
+            void saveSharedProject({ ...current, status: nextStatus, updatedAt: new Date().toISOString() })
+              .catch((error: unknown) => console.error('Could not sync ping status:', error))
+          }
+        }
+      }
       setProjects((prev) => {
         let changed = false
         const next = prev.map((item) => {
@@ -337,7 +423,7 @@ export function LornetProvider({ children }: { children: ReactNode }) {
     }
 
     return result
-  }, [])
+  }, [canAccessAdmin])
 
   const pingProject = useCallback(
     async (id: string) => {
@@ -453,7 +539,7 @@ export function LornetProvider({ children }: { children: ReactNode }) {
         customName,
       )
       setSessionEmail(email)
-      saveStoredSessionEmail(email)
+      setAuthDisplayName(customName)
       setAuthModalOpen(false)
 
       if (nextSession.role === 'owner' || nextSession.role === 'admin') {
@@ -492,6 +578,7 @@ export function LornetProvider({ children }: { children: ReactNode }) {
           referrer: detectReferrerLabel(),
           device: detectDeviceType(),
         }
+        void recordSharedActivity(entry)
         const next = [entry, ...prev].slice(0, 250)
         saveActivityLog(next)
         return next
@@ -512,11 +599,12 @@ export function LornetProvider({ children }: { children: ReactNode }) {
   const signIn = useCallback(
     async (rawEmail: string, password: string): Promise<ActionResult> => {
       const email = normalizeEmail(rawEmail)
-      const verified = await verifyCredential(email, password)
-      if (!verified.ok) {
-        return { ok: false, error: verified.error ?? 'Could not sign in.' }
+      const { data, error } = await signInWithPassword(email, password)
+      if (error || !data.user) {
+        return { ok: false, error: error?.message ?? 'Could not sign in.' }
       }
-      completeAuthSession(email, 'Sign In', verified.displayName)
+      const displayName = data.user.user_metadata?.display_name
+      completeAuthSession(email, 'Sign In', typeof displayName === 'string' ? displayName : undefined)
       return { ok: true }
     },
     [completeAuthSession],
@@ -529,11 +617,17 @@ export function LornetProvider({ children }: { children: ReactNode }) {
       customName?: string,
     ): Promise<ActionResult> => {
       const email = normalizeEmail(rawEmail)
-      const registered = await registerCredential(email, password, customName)
-      if (!registered.ok) {
-        return { ok: false, error: registered.error ?? 'Could not create account.' }
+      const { data, error } = await signUpWithPassword(email, password, customName?.trim() ?? '')
+      if (error || !data.user) {
+        return { ok: false, error: error?.message ?? 'Could not create account.' }
       }
-      completeAuthSession(email, 'Account Created', registered.displayName)
+      if (!data.session) {
+        return {
+          ok: false,
+          error: 'Account created. Check your email to confirm it, then sign in.',
+        }
+      }
+      completeAuthSession(email, 'Account Created', customName)
       return { ok: true }
     },
     [completeAuthSession],
@@ -560,13 +654,14 @@ export function LornetProvider({ children }: { children: ReactNode }) {
           referrer: detectReferrerLabel(),
           device: detectDeviceType(),
         }
+        void recordSharedActivity(entry)
         const next = [entry, ...prev].slice(0, 250)
         saveActivityLog(next)
         return next
       })
     }
     setSessionEmail(null)
-    saveStoredSessionEmail(null)
+    void signOutFromSupabase().catch((error: unknown) => console.error('Could not sign out:', error))
     setViewState('hub')
     pushToast({
       title: 'Signed out',
@@ -584,6 +679,7 @@ export function LornetProvider({ children }: { children: ReactNode }) {
         ? current.filter((id) => id !== projectId)
         : [...current, projectId]
       saveBookmarks(bookmarkScope, next)
+      void toggleSharedBookmark(projectId, !exists)
       setBookmarksMap((prev) => ({
         ...prev,
         [bookmarkScope]: next,
@@ -608,11 +704,11 @@ export function LornetProvider({ children }: { children: ReactNode }) {
 
   const recordProjectLaunch = useCallback(
     (project: Project, source: string) => {
+      void recordSharedProjectLaunch(project.id)
       setProjects((prev) => {
         const next = prev.map((item) =>
           item.id === project.id ? { ...item, visits: item.visits + 1 } : item,
         )
-        saveProjects(next)
         return next
       })
       recordActivity(
@@ -662,6 +758,9 @@ export function LornetProvider({ children }: { children: ReactNode }) {
         saveProjects(next)
         return next
       })
+      void saveSharedProject(project).catch((error: unknown) => {
+        pushToast({ title: 'Could not save website', description: error instanceof Error ? error.message : 'Backend request failed.', tone: 'danger' })
+      })
 
       recordActivity(
         'Admin Create',
@@ -698,6 +797,7 @@ export function LornetProvider({ children }: { children: ReactNode }) {
       }
 
       const previous = projectsRef.current.find((p) => p.id === id)
+      if (!previous) return { ok: false, error: 'Project not found.' }
       const urlChanged = previous && previous.url !== url
 
       setProjects((prev) => {
@@ -721,6 +821,23 @@ export function LornetProvider({ children }: { children: ReactNode }) {
         )
         saveProjects(next)
         return next
+      })
+      const updatedProject: Project = {
+        ...previous,
+        title,
+        slug: slugify(title) || previous.slug,
+        url,
+        description: draft.description.trim(),
+        category: draft.category,
+        status: draft.status,
+        tags: draft.tags.slice(0, 6),
+        accent: draft.accent,
+        featured: draft.featured,
+        version: draft.version.trim() || previous.version,
+        updatedAt: new Date().toISOString(),
+      }
+      void saveSharedProject(updatedProject).catch((error: unknown) => {
+        pushToast({ title: 'Could not save website changes', description: error instanceof Error ? error.message : 'Backend request failed.', tone: 'danger' })
       })
 
       recordActivity(
@@ -765,6 +882,9 @@ export function LornetProvider({ children }: { children: ReactNode }) {
         saveProjects(next)
         return next
       })
+      void saveSharedProject({ ...target, status, updatedAt: new Date().toISOString() }).catch((error: unknown) => {
+        pushToast({ title: 'Could not save website status', description: error instanceof Error ? error.message : 'Backend request failed.', tone: 'danger' })
+      })
 
       recordActivity(
         'Admin Edit',
@@ -791,6 +911,9 @@ export function LornetProvider({ children }: { children: ReactNode }) {
         const next = prev.filter((item) => item.id !== id)
         saveProjects(next)
         return next
+      })
+      void deleteSharedProject(id).catch((error: unknown) => {
+        pushToast({ title: 'Could not remove website', description: error instanceof Error ? error.message : 'Backend request failed.', tone: 'danger' })
       })
       setPingMap((prev) => {
         const copy = { ...prev }
@@ -846,6 +969,10 @@ export function LornetProvider({ children }: { children: ReactNode }) {
         saveAdminGrants(next)
         return next
       })
+      void grantSharedAdmin(email, newEntry.label).then(() => fetchSharedAdminGrants().then(setAdmins)).catch((error: unknown) => {
+        void fetchSharedAdminGrants().then(setAdmins)
+        pushToast({ title: 'Could not grant admin access', description: error instanceof Error ? error.message : 'Backend request failed.', tone: 'danger' })
+      })
       recordActivity('Role Granted', 'Admin Roles', `Granted Admin access to ${email}`)
       pushToast({
         title: 'Admin access granted',
@@ -870,6 +997,10 @@ export function LornetProvider({ children }: { children: ReactNode }) {
         const next = prev.filter((entry) => normalizeEmail(entry.email) !== email)
         saveAdminGrants(next)
         return next
+      })
+      void revokeSharedAdmin(email).then(() => fetchSharedAdminGrants().then(setAdmins)).catch((error: unknown) => {
+        void fetchSharedAdminGrants().then(setAdmins)
+        pushToast({ title: 'Could not revoke admin access', description: error instanceof Error ? error.message : 'Backend request failed.', tone: 'danger' })
       })
       recordActivity('Role Revoked', 'Admin Roles', `Revoked Admin access from ${email}`)
       pushToast({
