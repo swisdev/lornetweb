@@ -129,8 +129,15 @@ export async function fetchSharedProjects(): Promise<Project[]> {
 }
 
 export async function deleteSharedProject(id: string): Promise<void> {
-  const { error } = await supabase.from('lornet_projects').delete().eq('id', id)
+  const { data, error } = await supabase
+    .from('lornet_projects')
+    .delete()
+    .eq('id', id)
+    .select('id')
   if (error) throw error
+  if (!data?.some((row) => row.id === id)) {
+    throw new Error('The backend did not confirm the delete. Check that this account has admin access.')
+  }
 }
 
 export function loadAdminGrants(): AdminGrant[] {

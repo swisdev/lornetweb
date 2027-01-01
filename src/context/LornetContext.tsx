@@ -204,7 +204,7 @@ export function LornetProvider({ children }: { children: ReactNode }) {
 
     void fetchSharedProjects().then((remoteProjects) => {
       if (!active) return
-      if (remoteProjects.length > 0) setProjects(remoteProjects)
+      setProjects(remoteProjects)
     }).catch((error: unknown) => {
       console.error('Could not load shared Lornet data:', error)
     })
@@ -901,21 +901,19 @@ export function LornetProvider({ children }: { children: ReactNode }) {
         return { ok: false, error: 'Unauthorized: admin access required.' }
       }
       const target = projects.find((item) => item.id === id)
+      if (!target) return { ok: false, error: 'Website not found.' }
       setProjects((prev) => {
         const next = prev.filter((item) => item.id !== id)
         saveProjects(next)
         return next
       })
-      void deleteSharedProject(id).catch((error: unknown) => {
-        pushToast({ title: 'Could not remove website', description: error instanceof Error ? error.message : 'Backend request failed.', tone: 'danger' })
-      })
-      setPingMap((prev) => {
-        const copy = { ...prev }
-        delete copy[id]
-        savePingMap(copy)
-        return copy
-      })
-      if (target) {
+      void deleteSharedProject(id).then(() => {
+        setPingMap((prev) => {
+          const copy = { ...prev }
+          delete copy[id]
+          savePingMap(copy)
+          return copy
+        })
         recordActivity(
           'Admin Delete',
           target.title,
@@ -926,7 +924,10 @@ export function LornetProvider({ children }: { children: ReactNode }) {
           description: `${target.title} was removed.`,
           tone: 'danger',
         })
-      }
+      }).catch((error: unknown) => {
+        setProjects((prev) => prev.some((item) => item.id === id) ? prev : [target, ...prev])
+        pushToast({ title: 'Website was not removed', description: error instanceof Error ? error.message : 'Backend request failed.', tone: 'danger' })
+      })
       return { ok: true }
     },
     [canAccessAdmin, projects, pushToast, recordActivity],
