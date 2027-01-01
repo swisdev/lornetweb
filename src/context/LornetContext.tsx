@@ -202,15 +202,9 @@ export function LornetProvider({ children }: { children: ReactNode }) {
       applyAuthSession(authSession)
     })
 
-    void Promise.all([
-      fetchSharedProjects(),
-      fetchSharedAdminGrants(),
-      fetchSharedActivityLog(),
-    ]).then(([remoteProjects, remoteAdmins, remoteActivity]) => {
+    void fetchSharedProjects().then((remoteProjects) => {
       if (!active) return
       if (remoteProjects.length > 0) setProjects(remoteProjects)
-      setAdmins(remoteAdmins)
-      setActivityLog(remoteActivity)
     }).catch((error: unknown) => {
       console.error('Could not load shared Lornet data:', error)
     })
