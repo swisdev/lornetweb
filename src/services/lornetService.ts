@@ -108,6 +108,126 @@ export function saveBookmarks(scopeKey: string, ids: string[]): void {
   safeWrite(STORAGE_KEYS.bookmarks, map)
 }
 
+export interface StoredCredential {
+  email: string
+  displayName: string
+  salt: string
+  passwordHash: string
+  createdAt: string
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+}
+
+function generateSalt(): string {
+  const bytes = new Uint8Array(16)
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes)
+  } else {
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256)
+    }
+  }
+  return bytesToHex(bytes)
+}
+
+async function hashPassword(password: string, salt: string): Promise<string> {
+  const input = `${salt}:${password}`
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const encoded = new TextEncoder().encode(input)
+    const digest = await crypto.subtle.digest('SHA-256', encoded)
+    return bytesToHex(new Uint8Array(digest))
+  }
+  // Deterministic fallback hash only if Web Crypto Subtle is unavailable
+  let h1 = 0xdeadbeef ^ input.length
+  let h2 = 0x41c6ce57 ^ input.length
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i)
+    h1 = Math.imul(h1 ^ ch, 2654435761)
+    h2 = Math.imul(h2 ^ ch, 1597334677)
+  }
+  h1 =
+    Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^
+    Math.imul(h2 ^ (h2 >>> 13), 3266489909)
+  h2 =
+    Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^
+    Math.imul(h1 ^ (h1 >>> 13), 3266489909)
+  return `${(h2 >>> 0).toString(16).padStart(8, '0')}${(h1 >>> 0).toString(16).padStart(8, '0')}`
+}
+
+export function loadCredentials(): Record<string, StoredCredential> {
+  return safeRead<Record<string, StoredCredential>>(STORAGE_KEYS.credentials, {})
+}
+
+export async function registerCredential(
+  rawEmail: string,
+  password: string,
+  displayName?: string,
+): Promise<{ ok: boolean; error?: string; displayName?: string }> {
+  const email = normalizeEmail(rawEmail)
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { ok: false, error: 'Please enter a valid email address.' }
+  }
+  if (password.length < 8) {
+    return { ok: false, error: 'Password must be at least 8 characters long.' }
+  }
+
+  const creds = loadCredentials()
+  if (creds[email]) {
+    return {
+      ok: false,
+      error: 'An account with this email already exists. Switch to Sign In.',
+    }
+  }
+
+  const salt = generateSalt()
+  const passwordHash = await hashPassword(password, salt)
+  const cleanName = displayName?.trim() || ''
+
+  creds[email] = {
+    email,
+    displayName: cleanName,
+    salt,
+    passwordHash,
+    createdAt: new Date().toISOString(),
+  }
+  safeWrite(STORAGE_KEYS.credentials, creds)
+  return { ok: true, displayName: cleanName || undefined }
+}
+
+export async function verifyCredential(
+  rawEmail: string,
+  password: string,
+): Promise<{ ok: boolean; error?: string; displayName?: string }> {
+  const email = normalizeEmail(rawEmail)
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { ok: false, error: 'Please enter a valid email address.' }
+  }
+  if (!password) {
+    return { ok: false, error: 'Please enter your password.' }
+  }
+
+  const creds = loadCredentials()
+  const existing = creds[email]
+  if (!existing) {
+    return {
+      ok: false,
+      error:
+        'No account found for this email. Switch to Create Account to set a password.',
+    }
+  }
+
+  const candidateHash = await hashPassword(password, existing.salt)
+  if (candidateHash !== existing.passwordHash) {
+    return { ok: false, error: 'Incorrect email or password.' }
+  }
+
+  return { ok: true, displayName: existing.displayName || undefined }
+}
+
 export function loadStoredSessionEmail(): string | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.session)

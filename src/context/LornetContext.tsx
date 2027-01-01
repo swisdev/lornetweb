@@ -24,10 +24,12 @@ import {
   loadAdminGrants,
   loadBannerDismissed,
   loadBookmarks,
+  loadCredentials,
   loadPingMap,
   loadProjects,
   loadStoredSessionEmail,
   pingWebsite,
+  registerCredential,
   resolveUserRole,
   saveActivityLog,
   saveAdminGrants,
@@ -36,6 +38,7 @@ import {
   savePingMap,
   saveProjects,
   saveStoredSessionEmail,
+  verifyCredential,
 } from '../services/lornetService'
 import type {
   ActivityActionType,
@@ -80,7 +83,12 @@ interface LornetContextValue {
   dismissBanner: () => void
   canAccessAdmin: boolean
   isOwner: boolean
-  signIn: (email: string, displayName?: string) => ActionResult
+  signIn: (email: string, password: string) => Promise<ActionResult>
+  signUp: (
+    email: string,
+    password: string,
+    displayName?: string,
+  ) => Promise<ActionResult>
   signOut: () => void
   toggleBookmark: (projectId: string) => void
   recordProjectLaunch: (project: Project, source: string) => void
@@ -177,7 +185,13 @@ export function LornetProvider({ children }: { children: ReactNode }) {
 
   const session = useMemo<UserSession>(() => {
     if (!sessionEmail) return buildGuestSession(guestSessionId)
-    return buildAuthSession(sessionEmail, admins, guestSessionId)
+    const savedName = loadCredentials()[normalizeEmail(sessionEmail)]?.displayName
+    return buildAuthSession(
+      sessionEmail,
+      admins,
+      guestSessionId,
+      savedName || undefined,
+    )
   }, [sessionEmail, admins, guestSessionId])
 
   const bookmarkScope = session.email ?? session.sessionId
@@ -285,6 +299,43 @@ export function LornetProvider({ children }: { children: ReactNode }) {
       savePingMap(next)
       return next
     })
+
+    // Keep Up / Live / Down status badge accurately synced with live reachability
+    // (preserve deliberate manual statuses like Maintenance, Beta, and Archived,
+    // and avoid flipping sites to Down when the user's browser itself is offline)
+    if (result.label !== 'Browser offline') {
+      setProjects((prev) => {
+        let changed = false
+        const next = prev.map((item) => {
+          if (item.id !== projectId) return item
+          if (
+            item.status !== 'Up' &&
+            item.status !== 'Live' &&
+            item.status !== 'Down'
+          ) {
+            return item
+          }
+          const targetStatus: ProjectStatus = result.ok
+            ? item.status === 'Live'
+              ? 'Live'
+              : 'Up'
+            : 'Down'
+          if (item.status === targetStatus) return item
+          changed = true
+          return {
+            ...item,
+            status: targetStatus,
+            updatedAt: new Date().toISOString(),
+          }
+        })
+        if (changed) {
+          saveProjects(next)
+          return next
+        }
+        return prev
+      })
+    }
+
     return result
   }, [])
 
@@ -393,12 +444,8 @@ export function LornetProvider({ children }: { children: ReactNode }) {
     saveBannerDismissed()
   }, [])
 
-  const signIn = useCallback(
-    (rawEmail: string, customName?: string): ActionResult => {
-      const email = normalizeEmail(rawEmail)
-      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-        return { ok: false, error: 'Please enter a valid email address.' }
-      }
+  const completeAuthSession = useCallback(
+    (email: string, action: 'Sign In' | 'Account Created', customName?: string) => {
       const nextSession = buildAuthSession(
         email,
         admins,
@@ -437,7 +484,10 @@ export function LornetProvider({ children }: { children: ReactNode }) {
           timestamp: new Date().toISOString(),
           pageOrProject: 'Account',
           action: 'Sign In',
-          details: `Signed in (${roleLabel})`,
+          details:
+            action === 'Account Created'
+              ? `Created account & signed in (${roleLabel})`
+              : `Signed in (${roleLabel})`,
           sessionDurationSec: 1,
           referrer: detectReferrerLabel(),
           device: detectDeviceType(),
@@ -448,13 +498,45 @@ export function LornetProvider({ children }: { children: ReactNode }) {
       })
 
       pushToast({
-        title: `Signed in as ${roleLabel}`,
+        title:
+          action === 'Account Created'
+            ? `Account created (${roleLabel})`
+            : `Signed in as ${roleLabel}`,
         description: email,
         tone: 'success',
       })
-      return { ok: true }
     },
     [admins, guestSessionId, pushToast],
+  )
+
+  const signIn = useCallback(
+    async (rawEmail: string, password: string): Promise<ActionResult> => {
+      const email = normalizeEmail(rawEmail)
+      const verified = await verifyCredential(email, password)
+      if (!verified.ok) {
+        return { ok: false, error: verified.error ?? 'Could not sign in.' }
+      }
+      completeAuthSession(email, 'Sign In', verified.displayName)
+      return { ok: true }
+    },
+    [completeAuthSession],
+  )
+
+  const signUp = useCallback(
+    async (
+      rawEmail: string,
+      password: string,
+      customName?: string,
+    ): Promise<ActionResult> => {
+      const email = normalizeEmail(rawEmail)
+      const registered = await registerCredential(email, password, customName)
+      if (!registered.ok) {
+        return { ok: false, error: registered.error ?? 'Could not create account.' }
+      }
+      completeAuthSession(email, 'Account Created', registered.displayName)
+      return { ok: true }
+    },
+    [completeAuthSession],
   )
 
   const signOut = useCallback(() => {
@@ -824,6 +906,7 @@ export function LornetProvider({ children }: { children: ReactNode }) {
       canAccessAdmin,
       isOwner,
       signIn,
+      signUp,
       signOut,
       toggleBookmark,
       recordProjectLaunch,
@@ -860,6 +943,7 @@ export function LornetProvider({ children }: { children: ReactNode }) {
       canAccessAdmin,
       isOwner,
       signIn,
+      signUp,
       signOut,
       toggleBookmark,
       recordProjectLaunch,

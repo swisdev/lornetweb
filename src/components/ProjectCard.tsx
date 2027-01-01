@@ -133,7 +133,16 @@ export function ProjectCard({
         {/* Status & category row */}
         <div className="mt-4 flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
-            <StatusBadge status={project.status} />
+            <StatusBadge
+              status={
+                (project.status === 'Up' || project.status === 'Live') &&
+                ping?.state === 'down'
+                  ? 'Down'
+                  : project.status === 'Down' && ping?.state === 'up'
+                    ? 'Up'
+                    : project.status
+              }
+            />
             <span className="truncate font-mono text-[10px] tracking-wide text-slate-400 uppercase">
               {project.category}
             </span>

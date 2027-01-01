@@ -1,11 +1,30 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { ArrowRight, Mail, User, X } from 'lucide-react'
+import { ArrowRight, Eye, EyeOff, Loader2, Lock, Mail, User, X } from 'lucide-react'
 import { useEffect, useState, type FormEvent } from 'react'
 import { useLornet } from '../context/LornetContext'
 import { LornetLogoMark } from './GlassPrimitives'
 
+function getPasswordStrength(password: string): {
+  score: number
+  label: string
+  color: string
+} {
+  if (!password) return { score: 0, label: '', color: 'bg-white/10' }
+  let score = 0
+  if (password.length >= 8) score += 1
+  if (password.length >= 12) score += 1
+  if (/[A-Z]/.test(password) && /[a-z]/.test(password)) score += 1
+  if (/\d/.test(password) || /[^A-Za-z0-9]/.test(password)) score += 1
+
+  if (score <= 1) return { score: 1, label: 'Weak', color: 'bg-rose-400' }
+  if (score === 2) return { score: 2, label: 'Fair', color: 'bg-amber-300' }
+  if (score === 3) return { score: 3, label: 'Good', color: 'bg-sky-400' }
+  return { score: 4, label: 'Strong', color: 'bg-emerald-400' }
+}
+
 export function AuthModal() {
-  const { authModalOpen, authModalMode, closeAuthModal, signIn } = useLornet()
+  const { authModalOpen, authModalMode, closeAuthModal, signIn, signUp } =
+    useLornet()
 
   useEffect(() => {
     if (!authModalOpen) return
@@ -24,6 +43,7 @@ export function AuthModal() {
           initialMode={authModalMode}
           onClose={closeAuthModal}
           onSignIn={signIn}
+          onSignUp={signUp}
         />
       )}
     </AnimatePresence>
@@ -34,26 +54,61 @@ function AuthModalDialog({
   initialMode,
   onClose,
   onSignIn,
+  onSignUp,
 }: {
   initialMode: 'signin' | 'signup'
   onClose: () => void
-  onSignIn: (email: string, displayName?: string) => { ok: boolean; error?: string }
+  onSignIn: (
+    email: string,
+    password: string,
+  ) => Promise<{ ok: boolean; error?: string }>
+  onSignUp: (
+    email: string,
+    password: string,
+    displayName?: string,
+  ) => Promise<{ ok: boolean; error?: string }>
 }) {
   const [mode, setMode] = useState<'signin' | 'signup'>(initialMode)
   const [email, setEmail] = useState('')
   const [displayName, setDisplayName] = useState('')
+  const [password, setPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
 
-  const handleSubmit = (e: FormEvent) => {
+  const strength = getPasswordStrength(password)
+
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
-    const result = onSignIn(email, mode === 'signup' ? displayName : undefined)
+    setError('')
+
+    if (mode === 'signup') {
+      if (password.length < 8) {
+        setError('Password must be at least 8 characters long.')
+        return
+      }
+      if (password !== confirmPassword) {
+        setError('Passwords do not match.')
+        return
+      }
+    }
+
+    setSubmitting(true)
+    const result =
+      mode === 'signup'
+        ? await onSignUp(email, password, displayName)
+        : await onSignIn(email, password)
+    setSubmitting(false)
+
     if (!result.ok) {
-      setError(result.error ?? 'Could not sign in.')
+      setError(result.error ?? 'Authentication failed.')
       return
     }
     setEmail('')
     setDisplayName('')
-    setError('')
+    setPassword('')
+    setConfirmPassword('')
   }
 
   return (
@@ -61,7 +116,7 @@ function AuthModalDialog({
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      className="fixed inset-0 z-[85] flex items-center justify-center bg-[#04060b]/75 p-4 backdrop-blur-md"
+      className="fixed inset-0 z-[85] flex items-center justify-center overflow-y-auto bg-[#04060b]/75 p-4 backdrop-blur-md"
       onClick={onClose}
     >
       <motion.div
@@ -70,7 +125,7 @@ function AuthModalDialog({
         exit={{ opacity: 0, scale: 0.95, y: 8 }}
         transition={{ type: 'spring', stiffness: 420, damping: 32 }}
         onClick={(e) => e.stopPropagation()}
-        className="glass-modal w-full max-w-md rounded-3xl p-6 sm:p-7"
+        className="glass-modal my-auto w-full max-w-md rounded-3xl p-6 sm:p-7"
         role="dialog"
         aria-modal="true"
         aria-labelledby="auth-modal-title"
@@ -88,7 +143,7 @@ function AuthModalDialog({
               <p className="text-xs text-slate-400">
                 {mode === 'signin'
                   ? 'Access your saved bookmarks and workspace.'
-                  : 'Save bookmarks and keep track of your launches.'}
+                  : 'Protect your account with a strong password.'}
               </p>
             </div>
           </div>
@@ -111,6 +166,7 @@ function AuthModalDialog({
               onClick={() => {
                 setMode(tab)
                 setError('')
+                setConfirmPassword('')
               }}
               className={`relative cursor-pointer rounded-lg py-1.5 text-xs font-medium transition ${
                 mode === tab ? 'text-white' : 'text-slate-400 hover:text-slate-200'
@@ -130,7 +186,7 @@ function AuthModalDialog({
           ))}
         </div>
 
-        <form onSubmit={handleSubmit} className="mt-5 space-y-3.5">
+        <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-3.5">
           {mode === 'signup' && (
             <div>
               <label className="mb-1.5 block text-xs font-medium text-slate-300">
@@ -140,6 +196,7 @@ function AuthModalDialog({
                 <User className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
+                  autoComplete="name"
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
                   placeholder="Your name"
@@ -159,6 +216,7 @@ function AuthModalDialog({
                 type="email"
                 required
                 autoFocus
+                autoComplete="email"
                 value={email}
                 onChange={(e) => {
                   setEmail(e.target.value)
@@ -170,6 +228,84 @@ function AuthModalDialog({
             </div>
           </div>
 
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-slate-300">
+              Password
+            </label>
+            <div className="relative">
+              <Lock className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type={showPassword ? 'text' : 'password'}
+                required
+                autoComplete={
+                  mode === 'signup' ? 'new-password' : 'current-password'
+                }
+                value={password}
+                onChange={(e) => {
+                  setPassword(e.target.value)
+                  if (error) setError('')
+                }}
+                placeholder={
+                  mode === 'signup' ? 'At least 8 characters' : 'Enter password'
+                }
+                className="glass-input h-10 w-full rounded-xl pr-10 pl-10 text-sm text-white placeholder:text-slate-500"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer rounded-md p-1 text-slate-400 transition hover:bg-white/10 hover:text-white"
+              >
+                {showPassword ? (
+                  <EyeOff className="h-4 w-4" />
+                ) : (
+                  <Eye className="h-4 w-4" />
+                )}
+              </button>
+            </div>
+
+            {mode === 'signup' && password.length > 0 && (
+              <div className="mt-2 flex items-center gap-2">
+                <div className="flex flex-1 gap-1">
+                  {[1, 2, 3, 4].map((level) => (
+                    <span
+                      key={level}
+                      className={`h-1 flex-1 rounded-full transition-colors ${
+                        level <= strength.score ? strength.color : 'bg-white/10'
+                      }`}
+                    />
+                  ))}
+                </div>
+                <span className="font-mono text-[10px] text-slate-400">
+                  {strength.label}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {mode === 'signup' && (
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                Confirm Password
+              </label>
+              <div className="relative">
+                <Lock className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(e) => {
+                    setConfirmPassword(e.target.value)
+                    if (error) setError('')
+                  }}
+                  placeholder="Re-enter password"
+                  className="glass-input h-10 w-full rounded-xl pr-3.5 pl-10 text-sm text-white placeholder:text-slate-500"
+                />
+              </div>
+            </div>
+          )}
+
           {error && (
             <p className="rounded-xl border border-rose-400/25 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
               {error}
@@ -178,10 +314,20 @@ function AuthModalDialog({
 
           <button
             type="submit"
-            className="glass-btn-primary inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl text-sm font-semibold"
+            disabled={submitting}
+            className="glass-btn-primary inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl text-sm font-semibold disabled:opacity-60"
           >
-            {mode === 'signin' ? 'Continue' : 'Create Account'}
-            <ArrowRight className="h-4 w-4" />
+            {submitting ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                {mode === 'signin' ? 'Signing In…' : 'Creating Account…'}
+              </>
+            ) : (
+              <>
+                {mode === 'signin' ? 'Sign In' : 'Create Account'}
+                <ArrowRight className="h-4 w-4" />
+              </>
+            )}
           </button>
         </form>
       </motion.div>

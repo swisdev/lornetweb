@@ -10,6 +10,7 @@ export const STORAGE_KEYS = {
   projects: 'lornet.v2.projects',
   admins: 'lornet.v2.admins',
   session: 'lornet.v2.session',
+  credentials: 'lornet.v2.credentials',
   bookmarks: 'lornet.v2.bookmarks',
   activity: 'lornet.v2.activity',
   pings: 'lornet.v2.pings',

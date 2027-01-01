@@ -106,7 +106,16 @@ export function ProjectPreviewModal({
               <div className="absolute right-6 bottom-5 left-6 flex items-end justify-between gap-4">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <StatusBadge status={project.status} />
+                    <StatusBadge
+                      status={
+                        (project.status === 'Up' || project.status === 'Live') &&
+                        ping?.state === 'down'
+                          ? 'Down'
+                          : project.status === 'Down' && ping?.state === 'up'
+                            ? 'Up'
+                            : project.status
+                      }
+                    />
                     <span className="rounded-full border border-white/12 bg-black/35 px-2.5 py-0.5 font-mono text-[11px] text-slate-200">
                       {project.category}
                     </span>
