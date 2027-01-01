@@ -3,6 +3,7 @@ import {
   ArrowUpRight,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
   Star,
   Trash2,
@@ -15,7 +16,7 @@ import {
   PROJECT_CATEGORIES,
   PROJECT_STATUSES,
 } from '../../lib/constants'
-import { extractHostname, formatCompactNumber, formatRelativeTime } from '../../lib/format'
+import { extractHostname, formatRelativeTime } from '../../lib/format'
 import type {
   AccentTheme,
   Project,
@@ -23,22 +24,32 @@ import type {
   ProjectDraft,
   ProjectStatus,
 } from '../../types/lornet'
-import { ConfirmModal, StatusBadge } from '../GlassPrimitives'
+import { ConfirmModal, PingBadge } from '../GlassPrimitives'
 
 const EMPTY_DRAFT: ProjectDraft = {
   title: '',
   url: '',
   description: '',
   category: 'Web Apps',
-  status: 'Live',
+  status: 'Up',
   tags: [],
   accent: 'indigo',
   featured: false,
-  version: 'v1.0.0',
+  version: 'v1.0',
 }
 
 export function ProjectsManager() {
-  const { projects, createProject, updateProject, deleteProject } = useLornet()
+  const {
+    projects,
+    pingMap,
+    isPingingAll,
+    pingProject,
+    pingAllProjects,
+    createProject,
+    updateProject,
+    setProjectStatus,
+    deleteProject,
+  } = useLornet()
 
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<'All' | ProjectStatus>('All')
@@ -107,7 +118,7 @@ export function ProjectsManager() {
       : createProject(payload)
 
     if (!res.ok) {
-      setFormError(res.error ?? 'Could not save project.')
+      setFormError(res.error ?? 'Could not save website.')
       return
     }
     setModalOpen(false)
@@ -119,21 +130,35 @@ export function ProjectsManager() {
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <div>
           <h2 className="font-display text-xl font-bold tracking-tight text-white sm:text-2xl">
-            Projects Manager
+            Websites Manager
           </h2>
           <p className="mt-0.5 text-sm text-slate-400">
-            Add, edit, feature, or remove websites listed on the Lornet hub.
+            Add websites, edit details, toggle statuses inline, and run live reachability pings.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={openCreate}
-          className="glass-btn-primary inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold"
-        >
-          <Plus className="h-4 w-4" />
-          Add Project
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void pingAllProjects(true)}
+            disabled={isPingingAll || projects.length === 0}
+            className="glass-btn-secondary inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-medium disabled:opacity-50"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${isPingingAll ? 'animate-spin' : ''}`}
+            />
+            {isPingingAll ? 'Pinging…' : 'Ping All'}
+          </button>
+
+          <button
+            type="button"
+            onClick={openCreate}
+            className="glass-btn-primary inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold"
+          >
+            <Plus className="h-4 w-4" />
+            Add Website
+          </button>
+        </div>
       </div>
 
       {/* Filters */}
@@ -169,98 +194,149 @@ export function ProjectsManager() {
       {/* Responsive Table */}
       <div className="glass-panel overflow-hidden rounded-2xl">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[740px] border-collapse text-left">
+          <table className="w-full min-w-[820px] border-collapse text-left">
             <thead>
               <tr className="border-b border-white/[0.08] bg-white/[0.02] font-mono text-[11px] font-medium tracking-wider text-slate-400 uppercase">
-                <th className="px-5 py-3.5">Project</th>
-                <th className="px-4 py-3.5">Category</th>
+                <th className="px-5 py-3.5">Website</th>
                 <th className="px-4 py-3.5">Status</th>
-                <th className="px-4 py-3.5">Visits / mo</th>
+                <th className="px-4 py-3.5">Live Ping</th>
+                <th className="px-4 py-3.5">Launches</th>
                 <th className="px-4 py-3.5">Updated</th>
                 <th className="px-5 py-3.5 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06] text-sm">
-              {filtered.map((project) => (
-                <tr
-                  key={project.id}
-                  className="transition hover:bg-white/[0.03]"
-                >
-                  <td className="px-5 py-3.5">
-                    <div className="flex items-center gap-2.5">
-                      <span
-                        className="h-2.5 w-2.5 shrink-0 rounded-full"
-                        style={{
-                          backgroundColor:
-                            ACCENT_THEMES.find((t) => t.id === project.accent)
-                              ?.swatch ?? '#818cf8',
-                        }}
-                      />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="truncate font-medium text-white">
-                            {project.title}
-                          </span>
-                          {project.featured && (
-                            <Star
-                              className="h-3.5 w-3.5 shrink-0 text-amber-300"
-                              fill="currentColor"
-                            />
-                          )}
+              {filtered.map((project) => {
+                const ping = pingMap[project.id]
+                return (
+                  <tr
+                    key={project.id}
+                    className="transition hover:bg-white/[0.03]"
+                  >
+                    <td className="px-5 py-3.5">
+                      <div className="flex items-center gap-2.5">
+                        <span
+                          className="h-2.5 w-2.5 shrink-0 rounded-full"
+                          style={{
+                            backgroundColor:
+                              ACCENT_THEMES.find((t) => t.id === project.accent)
+                                ?.swatch ?? '#818cf8',
+                          }}
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate font-medium text-white">
+                              {project.title}
+                            </span>
+                            {project.featured && (
+                              <Star
+                                className="h-3.5 w-3.5 shrink-0 text-amber-300"
+                                fill="currentColor"
+                              />
+                            )}
+                          </div>
+                          <a
+                            href={project.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-400 transition hover:text-indigo-200"
+                          >
+                            {extractHostname(project.url)}
+                            <ArrowUpRight className="h-3 w-3" />
+                          </a>
                         </div>
-                        <a
-                          href={project.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-400 transition hover:text-indigo-200"
-                        >
-                          {extractHostname(project.url)}
-                          <ArrowUpRight className="h-3 w-3" />
-                        </a>
                       </div>
-                    </div>
-                  </td>
-                  <td className="px-4 py-3.5 text-xs text-slate-300">
-                    {project.category}
-                  </td>
-                  <td className="px-4 py-3.5">
-                    <StatusBadge status={project.status} />
-                  </td>
-                  <td className="px-4 py-3.5 font-mono text-xs text-slate-200 tabular-nums">
-                    {formatCompactNumber(project.monthlyVisits)}
-                  </td>
-                  <td className="px-4 py-3.5 font-mono text-xs text-slate-400">
-                    {formatRelativeTime(project.updatedAt)}
-                  </td>
-                  <td className="px-5 py-3.5">
-                    <div className="flex items-center justify-end gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => openEdit(project)}
-                        aria-label={`Edit ${project.title}`}
-                        className="cursor-pointer rounded-lg border border-white/10 bg-white/[0.04] p-2 text-slate-300 transition hover:border-white/20 hover:bg-white/10 hover:text-white"
+                    </td>
+
+                    {/* Inline status selector */}
+                    <td className="px-4 py-3.5">
+                      <select
+                        value={project.status}
+                        aria-label={`Change status for ${project.title}`}
+                        onChange={(e) =>
+                          setProjectStatus(
+                            project.id,
+                            e.target.value as ProjectStatus,
+                          )
+                        }
+                        className="glass-input h-8 cursor-pointer rounded-lg px-2.5 text-xs font-medium text-slate-100"
                       >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPendingDelete(project)}
-                        aria-label={`Delete ${project.title}`}
-                        className="cursor-pointer rounded-lg border border-rose-400/20 bg-rose-500/10 p-2 text-rose-300 transition hover:border-rose-400/40 hover:bg-rose-500/20 hover:text-rose-100"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+                        {PROJECT_STATUSES.map((status) => (
+                          <option
+                            key={status}
+                            value={status}
+                            className="bg-[#0c111d]"
+                          >
+                            {status}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+
+                    <td className="px-4 py-3.5">
+                      {project.status === 'Archived' ? (
+                        <span className="font-mono text-[10px] text-slate-500">
+                          Paused
+                        </span>
+                      ) : (
+                        <PingBadge ping={ping} />
+                      )}
+                    </td>
+
+                    <td className="px-4 py-3.5 font-mono text-xs text-slate-200 tabular-nums">
+                      {project.visits}
+                    </td>
+
+                    <td className="px-4 py-3.5 font-mono text-xs text-slate-400">
+                      {formatRelativeTime(project.updatedAt)}
+                    </td>
+
+                    <td className="px-5 py-3.5">
+                      <div className="flex items-center justify-end gap-1.5">
+                        {project.status !== 'Archived' && (
+                          <button
+                            type="button"
+                            onClick={() => void pingProject(project.id)}
+                            disabled={ping?.state === 'checking'}
+                            aria-label={`Ping ${project.title}`}
+                            title="Ping website now"
+                            className="cursor-pointer rounded-lg border border-white/10 bg-white/[0.04] p-2 text-slate-300 transition hover:border-white/20 hover:bg-white/10 hover:text-white disabled:opacity-50"
+                          >
+                            <RefreshCw
+                              className={`h-3.5 w-3.5 ${ping?.state === 'checking' ? 'animate-spin' : ''}`}
+                            />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openEdit(project)}
+                          aria-label={`Edit ${project.title}`}
+                          title="Edit website"
+                          className="cursor-pointer rounded-lg border border-white/10 bg-white/[0.04] p-2 text-slate-300 transition hover:border-white/20 hover:bg-white/10 hover:text-white"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPendingDelete(project)}
+                          aria-label={`Delete ${project.title}`}
+                          title="Delete website"
+                          className="cursor-pointer rounded-lg border border-rose-400/20 bg-rose-500/10 p-2 text-rose-300 transition hover:border-rose-400/40 hover:bg-rose-500/20 hover:text-rose-100"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
               {filtered.length === 0 && (
                 <tr>
                   <td
                     colSpan={6}
                     className="px-5 py-12 text-center text-sm text-slate-400"
                   >
-                    No projects match the current filter.
+                    No websites match the current filter.
                   </td>
                 </tr>
               )}
@@ -292,12 +368,12 @@ export function ProjectsManager() {
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <h3 className="font-display text-lg font-bold text-white">
-                    {editing ? 'Edit Project' : 'Add New Project'}
+                    {editing ? 'Edit Website' : 'Add New Website'}
                   </h3>
                   <p className="text-xs text-slate-400">
                     {editing
-                      ? 'Changes reflect immediately across the public Lornet hub.'
-                      : 'Register a website or app to publish inside the directory.'}
+                      ? 'Updates apply immediately across the dashboard and trigger a ping if the URL changed.'
+                      : 'Lornet will automatically ping this URL after publishing.'}
                   </p>
                 </div>
                 <button
@@ -313,7 +389,7 @@ export function ProjectsManager() {
                 <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                   <div>
                     <label className="mb-1.5 block text-xs font-medium text-slate-300">
-                      Project Title *
+                      Website Title *
                     </label>
                     <input
                       type="text"
@@ -322,7 +398,7 @@ export function ProjectsManager() {
                       onChange={(e) =>
                         setDraft((prev) => ({ ...prev, title: e.target.value }))
                       }
-                      placeholder="e.g. Harbor Metrics"
+                      placeholder="e.g. My App"
                       className="glass-input h-10 w-full rounded-xl px-3 text-sm text-white placeholder:text-slate-500"
                     />
                   </div>
@@ -336,7 +412,7 @@ export function ProjectsManager() {
                       onChange={(e) =>
                         setDraft((prev) => ({ ...prev, version: e.target.value }))
                       }
-                      placeholder="v1.0.0"
+                      placeholder="v1.0"
                       className="glass-input h-10 w-full rounded-xl px-3 font-mono text-sm text-white placeholder:text-slate-500"
                     />
                   </div>
@@ -344,7 +420,7 @@ export function ProjectsManager() {
 
                 <div>
                   <label className="mb-1.5 block text-xs font-medium text-slate-300">
-                    Live URL *
+                    Website URL *
                   </label>
                   <input
                     type="text"
@@ -353,7 +429,7 @@ export function ProjectsManager() {
                     onChange={(e) =>
                       setDraft((prev) => ({ ...prev, url: e.target.value }))
                     }
-                    placeholder="https://harbor.lornet.app"
+                    placeholder="https://example.com"
                     className="glass-input h-10 w-full rounded-xl px-3 font-mono text-sm text-white placeholder:text-slate-500"
                   />
                 </div>
@@ -371,7 +447,7 @@ export function ProjectsManager() {
                         description: e.target.value,
                       }))
                     }
-                    placeholder="Concise summary of what this project does..."
+                    placeholder="Short description of this website..."
                     className="glass-input w-full resize-none rounded-xl px-3 py-2.5 text-sm text-white placeholder:text-slate-500"
                   />
                 </div>
@@ -430,7 +506,7 @@ export function ProjectsManager() {
                     type="text"
                     value={tagsText}
                     onChange={(e) => setTagsText(e.target.value)}
-                    placeholder="Analytics, Next.js, Edge"
+                    placeholder="Web, Production, Tool"
                     className="glass-input h-10 w-full rounded-xl px-3 text-sm text-white placeholder:text-slate-500"
                   />
                 </div>
@@ -438,7 +514,7 @@ export function ProjectsManager() {
                 <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
                   <div>
                     <span className="mb-1.5 block text-xs font-medium text-slate-300">
-                      Glass Accent
+                      Card Accent
                     </span>
                     <div className="flex items-center gap-2">
                       {ACCENT_THEMES.map((theme) => (
@@ -475,7 +551,7 @@ export function ProjectsManager() {
                       }
                       className="h-4 w-4 rounded border-white/20 accent-indigo-400"
                     />
-                    Featured project
+                    Featured website
                   </label>
                 </div>
 
@@ -497,7 +573,7 @@ export function ProjectsManager() {
                     type="submit"
                     className="glass-btn-primary cursor-pointer rounded-xl px-5 py-2 text-sm font-semibold"
                   >
-                    {editing ? 'Save Changes' : 'Publish Project'}
+                    {editing ? 'Save Changes' : 'Add Website'}
                   </button>
                 </div>
               </form>
@@ -506,12 +582,11 @@ export function ProjectsManager() {
         )}
       </AnimatePresence>
 
-      {/* Delete confirmation modal */}
       <ConfirmModal
         open={Boolean(pendingDelete)}
         title={`Delete "${pendingDelete?.title ?? ''}"?`}
-        description="This will remove the project from the public Lornet directory immediately. You can always add it again later."
-        confirmLabel="Delete Project"
+        description="This removes the website from the public Lornet hub and clears its ping history."
+        confirmLabel="Delete Website"
         tone="danger"
         onCancel={() => setPendingDelete(null)}
         onConfirm={() => {

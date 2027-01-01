@@ -8,11 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import {
-  SUPER_ADMIN_EMAIL,
-  isSuperAdminEmail,
-  normalizeEmail,
-} from '../lib/constants'
+import { OWNER_EMAIL, isOwnerEmail, normalizeEmail } from '../lib/constants'
 import {
   displayNameFromEmail,
   getInitials,
@@ -20,19 +16,24 @@ import {
   slugify,
 } from '../lib/format'
 import {
+  appendPingHistory,
   detectDeviceType,
+  detectReferrerLabel,
   getOrCreateGuestSessionId,
   loadActivityLog,
   loadAdminGrants,
   loadBannerDismissed,
   loadBookmarks,
+  loadPingMap,
   loadProjects,
   loadStoredSessionEmail,
+  pingWebsite,
   resolveUserRole,
   saveActivityLog,
   saveAdminGrants,
   saveBannerDismissed,
   saveBookmarks,
+  savePingMap,
   saveProjects,
   saveStoredSessionEmail,
 } from '../services/lornetService'
@@ -44,9 +45,13 @@ import type {
   AppView,
   Project,
   ProjectDraft,
+  ProjectPingInfo,
+  ProjectStatus,
   ToastItem,
   UserSession,
 } from '../types/lornet'
+
+const AUTO_PING_INTERVAL_MS = 60_000
 
 interface ActionResult {
   ok: boolean
@@ -57,6 +62,10 @@ interface LornetContextValue {
   projects: Project[]
   admins: AdminGrant[]
   activityLog: ActivityLogEntry[]
+  pingMap: Record<string, ProjectPingInfo>
+  isPingingAll: boolean
+  pingProject: (id: string) => Promise<void>
+  pingAllProjects: (manual?: boolean) => Promise<void>
   session: UserSession
   bookmarks: string[]
   view: AppView
@@ -70,12 +79,14 @@ interface LornetContextValue {
   bannerDismissed: boolean
   dismissBanner: () => void
   canAccessAdmin: boolean
-  isSuperAdmin: boolean
+  isOwner: boolean
   signIn: (email: string, displayName?: string) => ActionResult
   signOut: () => void
   toggleBookmark: (projectId: string) => void
+  recordProjectLaunch: (project: Project, source: string) => void
   createProject: (draft: ProjectDraft) => ActionResult
   updateProject: (id: string, draft: ProjectDraft) => ActionResult
+  setProjectStatus: (id: string, status: ProjectStatus) => ActionResult
   deleteProject: (id: string) => ActionResult
   grantAdmin: (email: string, label?: string) => ActionResult
   revokeAdmin: (email: string) => ActionResult
@@ -114,9 +125,7 @@ function buildAuthSession(
   const role = resolveUserRole(normalized, admins)
   const name =
     customName?.trim() ||
-    (isSuperAdminEmail(normalized)
-      ? 'Lornet Owner'
-      : displayNameFromEmail(normalized))
+    (isOwnerEmail(normalized) ? 'Lornet Owner' : displayNameFromEmail(normalized))
   return {
     id: `usr_${slugify(normalized)}`,
     email: normalized,
@@ -132,16 +141,18 @@ function buildAuthSession(
 export function LornetProvider({ children }: { children: ReactNode }) {
   const [guestSessionId] = useState<string>(() => getOrCreateGuestSessionId())
   const mountedAtRef = useRef<number>(0)
-
-  useEffect(() => {
-    mountedAtRef.current = Date.now()
-  }, [])
+  const initialLoggedRef = useRef<boolean>(false)
+  const projectsRef = useRef<Project[]>([])
 
   const [projects, setProjects] = useState<Project[]>(() => loadProjects())
   const [admins, setAdmins] = useState<AdminGrant[]>(() => loadAdminGrants())
   const [activityLog, setActivityLog] = useState<ActivityLogEntry[]>(() =>
     loadActivityLog(),
   )
+  const [pingMap, setPingMap] = useState<Record<string, ProjectPingInfo>>(() =>
+    loadPingMap(),
+  )
+  const [isPingingAll, setIsPingingAll] = useState(false)
   const [sessionEmail, setSessionEmail] = useState<string | null>(() =>
     loadStoredSessionEmail(),
   )
@@ -155,6 +166,14 @@ export function LornetProvider({ children }: { children: ReactNode }) {
     loadBannerDismissed(),
   )
   const [toasts, setToasts] = useState<ToastItem[]>([])
+
+  useEffect(() => {
+    mountedAtRef.current = Date.now()
+  }, [])
+
+  useEffect(() => {
+    projectsRef.current = projects
+  }, [projects])
 
   const session = useMemo<UserSession>(() => {
     if (!sessionEmail) return buildGuestSession(guestSessionId)
@@ -170,36 +189,31 @@ export function LornetProvider({ children }: { children: ReactNode }) {
     [bookmarksMap, bookmarkScope],
   )
 
-  const canAccessAdmin =
-    session.role === 'super_admin' || session.role === 'admin'
-  const isSuperAdmin = session.role === 'super_admin'
+  const canAccessAdmin = session.role === 'owner' || session.role === 'admin'
+  const isOwner = session.role === 'owner'
 
-  // Derive guarded view/tab during render to prevent unauthorized views without effect cascades
   const effectiveView: AppView = canAccessAdmin ? view : 'hub'
   const effectiveAdminTab: AdminTab =
-    adminTab === 'roles' && !isSuperAdmin ? 'overview' : adminTab
+    adminTab === 'roles' && !isOwner ? 'overview' : adminTab
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((item) => item.id !== id))
   }, [])
 
-  const pushToast = useCallback(
-    (toast: Omit<ToastItem, 'id'>) => {
-      const id = `tst_${Date.now()}_${Math.random().toString(16).slice(2, 6)}`
-      setToasts((prev) => [...prev.slice(-3), { ...toast, id }])
-      window.setTimeout(() => {
-        setToasts((prev) => prev.filter((item) => item.id !== id))
-      }, 4200)
-    },
-    [],
-  )
+  const pushToast = useCallback((toast: Omit<ToastItem, 'id'>) => {
+    const id = `tst_${Date.now()}_${Math.random().toString(16).slice(2, 6)}`
+    setToasts((prev) => [...prev.slice(-3), { ...toast, id }])
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((item) => item.id !== id))
+    }, 4200)
+  }, [])
 
   const recordActivity = useCallback(
     (action: ActivityActionType, pageOrProject: string, details: string) => {
-      const elapsedSec = Math.max(
-        18,
-        Math.floor((Date.now() - mountedAtRef.current) / 1000),
-      )
+      const elapsedSec =
+        mountedAtRef.current > 0
+          ? Math.max(1, Math.floor((Date.now() - mountedAtRef.current) / 1000))
+          : 1
       const entry: ActivityLogEntry = {
         id: `act_${Date.now()}_${Math.random().toString(16).slice(2, 5)}`,
         userIdentifier: session.email ?? session.sessionId,
@@ -210,11 +224,11 @@ export function LornetProvider({ children }: { children: ReactNode }) {
         action,
         details,
         sessionDurationSec: elapsedSec,
-        referrer: 'Direct',
+        referrer: detectReferrerLabel(),
         device: detectDeviceType(),
       }
       setActivityLog((prev) => {
-        const next = [entry, ...prev].slice(0, 120)
+        const next = [entry, ...prev].slice(0, 250)
         saveActivityLog(next)
         return next
       })
@@ -222,12 +236,130 @@ export function LornetProvider({ children }: { children: ReactNode }) {
     [session],
   )
 
+  // Log the initial real visit once per mount
+  useEffect(() => {
+    if (initialLoggedRef.current) return
+    initialLoggedRef.current = true
+    const entry: ActivityLogEntry = {
+      id: `act_${Date.now()}_${Math.random().toString(16).slice(2, 5)}`,
+      userIdentifier: session.email ?? session.sessionId,
+      isGuest: !session.isAuthenticated,
+      accountStatus: session.role,
+      timestamp: new Date().toISOString(),
+      pageOrProject: 'Project Hub',
+      action: 'Page View',
+      details: 'Opened Lornet project hub',
+      sessionDurationSec: 1,
+      referrer: detectReferrerLabel(),
+      device: detectDeviceType(),
+    }
+    setActivityLog((prev) => {
+      const next = [entry, ...prev].slice(0, 250)
+      saveActivityLog(next)
+      return next
+    })
+  }, [session.email, session.isAuthenticated, session.role, session.sessionId])
+
+  // Real automatic ping for a single website
+  const pingSingleUrl = useCallback(async (projectId: string, url: string) => {
+    setPingMap((prev) => {
+      const existing = prev[projectId]
+      return {
+        ...prev,
+        [projectId]: {
+          state: 'checking',
+          label: 'Checking…',
+          lastCheckedAt: existing?.lastCheckedAt ?? null,
+          responseTimeMs: existing?.responseTimeMs ?? null,
+          history: existing?.history ?? [],
+        },
+      }
+    })
+
+    const result = await pingWebsite(url)
+    setPingMap((prev) => {
+      const next = {
+        ...prev,
+        [projectId]: appendPingHistory(prev[projectId], result),
+      }
+      savePingMap(next)
+      return next
+    })
+    return result
+  }, [])
+
+  const pingProject = useCallback(
+    async (id: string) => {
+      const target = projectsRef.current.find((p) => p.id === id)
+      if (!target) return
+      const result = await pingSingleUrl(target.id, target.url)
+      recordActivity(
+        'Ping Check',
+        target.title,
+        result.ok
+          ? `Website is up (${result.ms}ms)`
+          : `${result.label}`,
+      )
+      pushToast({
+        title: result.ok ? `${target.title} is up` : `${target.title} did not respond`,
+        description: result.ok ? `Responded in ${result.ms}ms` : result.label,
+        tone: result.ok ? 'success' : 'danger',
+      })
+    },
+    [pingSingleUrl, pushToast, recordActivity],
+  )
+
+  const pingAllProjects = useCallback(
+    async (manual = false) => {
+      const active = projectsRef.current.filter((p) => p.status !== 'Archived')
+      if (active.length === 0) return
+
+      setIsPingingAll(true)
+      const results = await Promise.all(
+        active.map((project) => pingSingleUrl(project.id, project.url)),
+      )
+      setIsPingingAll(false)
+
+      if (manual) {
+        const up = results.filter((r) => r.ok).length
+        const down = results.length - up
+        pushToast({
+          title: `Checked ${results.length} websites`,
+          description:
+            down === 0
+              ? `All ${up} websites responded.`
+              : `${up} up · ${down} no response.`,
+          tone: down === 0 ? 'success' : 'warning',
+        })
+      }
+    },
+    [pingSingleUrl, pushToast],
+  )
+
+  // Automatically ping all active websites on initial load and every 60s
+  useEffect(() => {
+    const startTimer = window.setTimeout(() => {
+      void pingAllProjects(false)
+    }, 120)
+
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void pingAllProjects(false)
+      }
+    }, AUTO_PING_INTERVAL_MS)
+
+    return () => {
+      window.clearTimeout(startTimer)
+      window.clearInterval(interval)
+    }
+  }, [pingAllProjects])
+
   const setView = useCallback(
     (nextView: AppView) => {
       if (nextView === 'admin' && !canAccessAdmin) {
         pushToast({
-          title: 'Admin access required',
-          description: 'Sign in with an authorized admin email to open the portal.',
+          title: 'Sign in required',
+          description: 'Sign in with an authorized account to access the Admin Portal.',
           tone: 'warning',
         })
         setAuthModalMode('signin')
@@ -240,8 +372,8 @@ export function LornetProvider({ children }: { children: ReactNode }) {
         'Page View',
         nextView === 'admin' ? 'Admin Portal' : 'Project Hub',
         nextView === 'admin'
-          ? 'Entered Lornet Admin Portal'
-          : 'Returned to public Lornet hub',
+          ? 'Opened Admin Portal'
+          : 'Returned to Project Hub',
       )
     },
     [canAccessAdmin, pushToast, recordActivity],
@@ -277,8 +409,7 @@ export function LornetProvider({ children }: { children: ReactNode }) {
       saveStoredSessionEmail(email)
       setAuthModalOpen(false)
 
-      // Update lastActiveAt for admin records
-      if (nextSession.role === 'super_admin' || nextSession.role === 'admin') {
+      if (nextSession.role === 'owner' || nextSession.role === 'admin') {
         setAdmins((prev) => {
           const updated = prev.map((entry) =>
             normalizeEmail(entry.email) === email
@@ -291,8 +422,8 @@ export function LornetProvider({ children }: { children: ReactNode }) {
       }
 
       const roleLabel =
-        nextSession.role === 'super_admin'
-          ? 'Super Admin'
+        nextSession.role === 'owner'
+          ? 'Owner'
           : nextSession.role === 'admin'
             ? 'Admin'
             : 'Member'
@@ -304,14 +435,14 @@ export function LornetProvider({ children }: { children: ReactNode }) {
           isGuest: false,
           accountStatus: nextSession.role,
           timestamp: new Date().toISOString(),
-          pageOrProject: 'Lornet Auth',
+          pageOrProject: 'Account',
           action: 'Sign In',
-          details: `Signed in as ${roleLabel}`,
-          sessionDurationSec: 25,
-          referrer: 'Direct',
+          details: `Signed in (${roleLabel})`,
+          sessionDurationSec: 1,
+          referrer: detectReferrerLabel(),
           device: detectDeviceType(),
         }
-        const next = [entry, ...prev].slice(0, 120)
+        const next = [entry, ...prev].slice(0, 250)
         saveActivityLog(next)
         return next
       })
@@ -337,17 +468,17 @@ export function LornetProvider({ children }: { children: ReactNode }) {
           isGuest: false,
           accountStatus: previousRole,
           timestamp: new Date().toISOString(),
-          pageOrProject: 'Lornet Auth',
+          pageOrProject: 'Account',
           action: 'Sign Out',
-          details: 'Ended session and returned to guest mode',
-          sessionDurationSec: Math.max(
-            20,
-            Math.floor((Date.now() - mountedAtRef.current) / 1000),
-          ),
-          referrer: 'Direct',
+          details: 'Signed out of session',
+          sessionDurationSec:
+            mountedAtRef.current > 0
+              ? Math.max(1, Math.floor((Date.now() - mountedAtRef.current) / 1000))
+              : 1,
+          referrer: detectReferrerLabel(),
           device: detectDeviceType(),
         }
-        const next = [entry, ...prev].slice(0, 120)
+        const next = [entry, ...prev].slice(0, 250)
         saveActivityLog(next)
         return next
       })
@@ -393,6 +524,24 @@ export function LornetProvider({ children }: { children: ReactNode }) {
     [bookmarkScope, bookmarksMap, projects, pushToast, recordActivity],
   )
 
+  const recordProjectLaunch = useCallback(
+    (project: Project, source: string) => {
+      setProjects((prev) => {
+        const next = prev.map((item) =>
+          item.id === project.id ? { ...item, visits: item.visits + 1 } : item,
+        )
+        saveProjects(next)
+        return next
+      })
+      recordActivity(
+        'Project Launch',
+        project.title,
+        `Opened ${project.url} from ${source}`,
+      )
+    },
+    [recordActivity],
+  )
+
   const createProject = useCallback(
     (draft: ProjectDraft): ActionResult => {
       if (!canAccessAdmin) {
@@ -400,13 +549,18 @@ export function LornetProvider({ children }: { children: ReactNode }) {
       }
       const title = draft.title.trim()
       const url = normalizeExternalUrl(draft.url)
-      if (!title) return { ok: false, error: 'Project title is required.' }
-      if (!url) return { ok: false, error: 'A valid project URL is required.' }
+      if (!title) return { ok: false, error: 'Website title is required.' }
+      if (!url) return { ok: false, error: 'A valid URL is required.' }
+      try {
+        new URL(url)
+      } catch {
+        return { ok: false, error: 'Please enter a valid http:// or https:// URL.' }
+      }
 
       const nowIso = new Date().toISOString()
       const project: Project = {
         id: `prj_${Date.now().toString(36)}`,
-        slug: slugify(title) || `project-${Date.now().toString(36)}`,
+        slug: slugify(title) || `site-${Date.now().toString(36)}`,
         title,
         url,
         description: draft.description.trim(),
@@ -415,9 +569,8 @@ export function LornetProvider({ children }: { children: ReactNode }) {
         tags: draft.tags.slice(0, 6),
         accent: draft.accent,
         featured: draft.featured,
-        version: draft.version.trim() || 'v1.0.0',
-        uptime: draft.status === 'Maintenance' ? '99.10%' : '100%',
-        monthlyVisits: 0,
+        version: draft.version.trim() || 'v1.0',
+        visits: 0,
         createdAt: nowIso,
         updatedAt: nowIso,
       }
@@ -427,19 +580,24 @@ export function LornetProvider({ children }: { children: ReactNode }) {
         saveProjects(next)
         return next
       })
+
       recordActivity(
         'Admin Create',
         project.title,
-        `Added new ${project.status.toLowerCase()} project (${project.category})`,
+        `Added ${project.url} (${project.status})`,
       )
       pushToast({
-        title: 'Project published',
-        description: `${project.title} is now live in the Lornet hub.`,
+        title: 'Website added',
+        description: `Pinging ${project.title} now…`,
         tone: 'success',
       })
+
+      if (project.status !== 'Archived') {
+        void pingSingleUrl(project.id, project.url)
+      }
       return { ok: true }
     },
-    [canAccessAdmin, pushToast, recordActivity],
+    [canAccessAdmin, pingSingleUrl, pushToast, recordActivity],
   )
 
   const updateProject = useCallback(
@@ -449,8 +607,16 @@ export function LornetProvider({ children }: { children: ReactNode }) {
       }
       const title = draft.title.trim()
       const url = normalizeExternalUrl(draft.url)
-      if (!title) return { ok: false, error: 'Project title is required.' }
-      if (!url) return { ok: false, error: 'A valid project URL is required.' }
+      if (!title) return { ok: false, error: 'Website title is required.' }
+      if (!url) return { ok: false, error: 'A valid URL is required.' }
+      try {
+        new URL(url)
+      } catch {
+        return { ok: false, error: 'Please enter a valid http:// or https:// URL.' }
+      }
+
+      const previous = projectsRef.current.find((p) => p.id === id)
+      const urlChanged = previous && previous.url !== url
 
       setProjects((prev) => {
         const next = prev.map((item) =>
@@ -474,15 +640,59 @@ export function LornetProvider({ children }: { children: ReactNode }) {
         saveProjects(next)
         return next
       })
+
       recordActivity(
         'Admin Edit',
         title,
-        `Updated project metadata (${draft.status} · ${draft.version || 'v1.0.0'})`,
+        `Updated entry (${draft.status} · ${draft.version || 'v1.0'})`,
       )
       pushToast({
-        title: 'Project updated',
+        title: 'Website updated',
         description: `Saved changes to ${title}.`,
         tone: 'success',
+      })
+
+      if (urlChanged && draft.status !== 'Archived') {
+        setPingMap((prev) => {
+          const copy = { ...prev }
+          delete copy[id]
+          savePingMap(copy)
+          return copy
+        })
+        void pingSingleUrl(id, url)
+      }
+      return { ok: true }
+    },
+    [canAccessAdmin, pingSingleUrl, pushToast, recordActivity],
+  )
+
+  const setProjectStatus = useCallback(
+    (id: string, status: ProjectStatus): ActionResult => {
+      if (!canAccessAdmin) {
+        return { ok: false, error: 'Unauthorized: admin access required.' }
+      }
+      const target = projectsRef.current.find((p) => p.id === id)
+      if (!target) return { ok: false, error: 'Project not found.' }
+
+      setProjects((prev) => {
+        const next = prev.map((item) =>
+          item.id === id
+            ? { ...item, status, updatedAt: new Date().toISOString() }
+            : item,
+        )
+        saveProjects(next)
+        return next
+      })
+
+      recordActivity(
+        'Admin Edit',
+        target.title,
+        `Changed status from ${target.status} to ${status}`,
+      )
+      pushToast({
+        title: 'Status updated',
+        description: `${target.title} set to ${status}.`,
+        tone: status === 'Down' ? 'danger' : status === 'Maintenance' ? 'warning' : 'success',
       })
       return { ok: true }
     },
@@ -500,14 +710,20 @@ export function LornetProvider({ children }: { children: ReactNode }) {
         saveProjects(next)
         return next
       })
+      setPingMap((prev) => {
+        const copy = { ...prev }
+        delete copy[id]
+        savePingMap(copy)
+        return copy
+      })
       if (target) {
         recordActivity(
           'Admin Delete',
           target.title,
-          'Removed project from the Lornet directory',
+          'Removed website from directory',
         )
         pushToast({
-          title: 'Project deleted',
+          title: 'Website deleted',
           description: `${target.title} was removed.`,
           tone: 'danger',
         })
@@ -519,21 +735,15 @@ export function LornetProvider({ children }: { children: ReactNode }) {
 
   const grantAdmin = useCallback(
     (rawEmail: string, label?: string): ActionResult => {
-      if (!isSuperAdmin) {
-        return {
-          ok: false,
-          error: `Only the Super Admin (${SUPER_ADMIN_EMAIL}) can grant admin access.`,
-        }
+      if (!isOwner) {
+        return { ok: false, error: 'Only the Owner can grant admin access.' }
       }
       const email = normalizeEmail(rawEmail)
       if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         return { ok: false, error: 'Enter a valid email address.' }
       }
-      if (isSuperAdminEmail(email)) {
-        return {
-          ok: false,
-          error: 'This email is already the permanent Super Admin owner.',
-        }
+      if (isOwnerEmail(email)) {
+        return { ok: false, error: 'This email is already the Owner account.' }
       }
       if (admins.some((entry) => normalizeEmail(entry.email) === email)) {
         return { ok: false, error: 'This email already has Admin access.' }
@@ -543,8 +753,8 @@ export function LornetProvider({ children }: { children: ReactNode }) {
       const newEntry: AdminGrant = {
         id: `adm_${Date.now().toString(36)}`,
         email,
-        label: label?.trim() || 'Delegated Admin',
-        grantedBy: SUPER_ADMIN_EMAIL,
+        label: label?.trim() || 'Admin',
+        grantedBy: OWNER_EMAIL,
         grantedAt: nowIso,
         lastActiveAt: nowIso,
         role: 'admin',
@@ -554,54 +764,40 @@ export function LornetProvider({ children }: { children: ReactNode }) {
         saveAdminGrants(next)
         return next
       })
-      recordActivity(
-        'Role Granted',
-        'Admin Roles',
-        `Granted Admin access to ${email}`,
-      )
+      recordActivity('Role Granted', 'Admin Roles', `Granted Admin access to ${email}`)
       pushToast({
         title: 'Admin access granted',
-        description: `${email} can now manage Lornet projects.`,
+        description: `${email} can now manage websites.`,
         tone: 'success',
       })
       return { ok: true }
     },
-    [admins, isSuperAdmin, pushToast, recordActivity],
+    [admins, isOwner, pushToast, recordActivity],
   )
 
   const revokeAdmin = useCallback(
     (rawEmail: string): ActionResult => {
-      if (!isSuperAdmin) {
-        return {
-          ok: false,
-          error: `Only the Super Admin (${SUPER_ADMIN_EMAIL}) can revoke admin access.`,
-        }
+      if (!isOwner) {
+        return { ok: false, error: 'Only the Owner can revoke admin access.' }
       }
       const email = normalizeEmail(rawEmail)
-      if (isSuperAdminEmail(email)) {
-        return {
-          ok: false,
-          error: 'The Super Admin owner account cannot be modified or removed.',
-        }
+      if (isOwnerEmail(email)) {
+        return { ok: false, error: 'The Owner account cannot be modified or removed.' }
       }
       setAdmins((prev) => {
         const next = prev.filter((entry) => normalizeEmail(entry.email) !== email)
         saveAdminGrants(next)
         return next
       })
-      recordActivity(
-        'Role Revoked',
-        'Admin Roles',
-        `Revoked Admin access from ${email}`,
-      )
+      recordActivity('Role Revoked', 'Admin Roles', `Revoked Admin access from ${email}`)
       pushToast({
         title: 'Admin access revoked',
-        description: `${email} was downgraded to standard member.`,
+        description: `${email} was reverted to standard member.`,
         tone: 'warning',
       })
       return { ok: true }
     },
-    [isSuperAdmin, pushToast, recordActivity],
+    [isOwner, pushToast, recordActivity],
   )
 
   const value = useMemo<LornetContextValue>(
@@ -609,6 +805,10 @@ export function LornetProvider({ children }: { children: ReactNode }) {
       projects,
       admins,
       activityLog,
+      pingMap,
+      isPingingAll,
+      pingProject,
+      pingAllProjects,
       session,
       bookmarks,
       view: effectiveView,
@@ -622,12 +822,14 @@ export function LornetProvider({ children }: { children: ReactNode }) {
       bannerDismissed,
       dismissBanner,
       canAccessAdmin,
-      isSuperAdmin,
+      isOwner,
       signIn,
       signOut,
       toggleBookmark,
+      recordProjectLaunch,
       createProject,
       updateProject,
+      setProjectStatus,
       deleteProject,
       grantAdmin,
       revokeAdmin,
@@ -640,6 +842,10 @@ export function LornetProvider({ children }: { children: ReactNode }) {
       projects,
       admins,
       activityLog,
+      pingMap,
+      isPingingAll,
+      pingProject,
+      pingAllProjects,
       session,
       bookmarks,
       effectiveView,
@@ -652,12 +858,14 @@ export function LornetProvider({ children }: { children: ReactNode }) {
       bannerDismissed,
       dismissBanner,
       canAccessAdmin,
-      isSuperAdmin,
+      isOwner,
       signIn,
       signOut,
       toggleBookmark,
+      recordProjectLaunch,
       createProject,
       updateProject,
+      setProjectStatus,
       deleteProject,
       grantAdmin,
       revokeAdmin,

@@ -3,8 +3,10 @@ import {
   AlertTriangle,
   CheckCircle2,
   Info,
+  Loader2,
   Shield,
   ShieldCheck,
+  WifiOff,
   X,
 } from 'lucide-react'
 import {
@@ -14,7 +16,12 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react'
-import type { ProjectStatus, ToastItem, UserRole } from '../types/lornet'
+import type {
+  ProjectPingInfo,
+  ProjectStatus,
+  ToastItem,
+  UserRole,
+} from '../types/lornet'
 
 export function LornetLogoMark({ size = 28 }: { size?: number }) {
   return (
@@ -37,9 +44,23 @@ export function LornetLogoMark({ size = 28 }: { size?: number }) {
           strokeLinecap="round"
         />
         <circle cx="15.5" cy="9.5" r="3.2" fill="#e2e8f0" fillOpacity="0.92" />
-        <circle cx="15.5" cy="9.5" r="5.5" stroke="#a5b4fc" strokeOpacity="0.45" strokeWidth="1.2" />
+        <circle
+          cx="15.5"
+          cy="9.5"
+          r="5.5"
+          stroke="#a5b4fc"
+          strokeOpacity="0.45"
+          strokeWidth="1.2"
+        />
         <defs>
-          <linearGradient id="lornetGrad" x1="5" y1="5.5" x2="19" y2="18.5" gradientUnits="userSpaceOnUse">
+          <linearGradient
+            id="lornetGrad"
+            x1="5"
+            y1="5.5"
+            x2="19"
+            y2="18.5"
+            gradientUnits="userSpaceOnUse"
+          >
             <stop stopColor="#f8fafc" />
             <stop offset="1" stopColor="#7dd3fc" />
           </linearGradient>
@@ -104,7 +125,6 @@ export function GlassCard({
           'transform 260ms cubic-bezier(0.22, 1, 0.36, 1), border-color 280ms ease, box-shadow 320ms ease',
       }}
     >
-      {/* Subtle pointer specular highlight */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 rounded-2xl transition-opacity duration-300"
@@ -123,7 +143,7 @@ export function AnimatedNumber({
   decimals = 0,
   suffix = '',
   prefix = '',
-  duration = 950,
+  duration = 750,
 }: {
   value: number
   decimals?: number
@@ -185,6 +205,12 @@ export function StatusBadge({ status }: { status: ProjectStatus }) {
     ProjectStatus,
     { dot: string; text: string; bg: string; pulse?: boolean }
   > = {
+    Up: {
+      dot: 'bg-emerald-400',
+      text: 'text-emerald-200 border-emerald-400/25',
+      bg: 'bg-emerald-400/10',
+      pulse: true,
+    },
     Live: {
       dot: 'bg-emerald-400',
       text: 'text-emerald-200 border-emerald-400/25',
@@ -201,6 +227,11 @@ export function StatusBadge({ status }: { status: ProjectStatus }) {
       dot: 'bg-amber-300',
       text: 'text-amber-200 border-amber-300/25',
       bg: 'bg-amber-300/10',
+    },
+    Down: {
+      dot: 'bg-rose-400',
+      text: 'text-rose-200 border-rose-400/30',
+      bg: 'bg-rose-500/12',
     },
     Archived: {
       dot: 'bg-slate-400',
@@ -228,12 +259,44 @@ export function StatusBadge({ status }: { status: ProjectStatus }) {
   )
 }
 
+export function PingBadge({ ping }: { ping: ProjectPingInfo | undefined }) {
+  if (!ping || ping.state === 'idle' || ping.state === 'checking') {
+    return (
+      <span className="inline-flex items-center gap-1.5 font-mono text-[10px] text-slate-400">
+        <Loader2 className="h-3 w-3 animate-spin text-slate-400" />
+        Checking…
+      </span>
+    )
+  }
+
+  if (ping.state === 'up') {
+    return (
+      <span className="inline-flex items-center gap-1.5 font-mono text-[10px] text-emerald-300">
+        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+        Website is up
+        {ping.responseTimeMs !== null && (
+          <span className="text-emerald-200/70 tabular-nums">
+            · {ping.responseTimeMs}ms
+          </span>
+        )}
+      </span>
+    )
+  }
+
+  return (
+    <span className="inline-flex items-center gap-1.5 font-mono text-[10px] text-rose-300">
+      <WifiOff className="h-3 w-3 text-rose-400" />
+      {ping.label}
+    </span>
+  )
+}
+
 export function RoleBadge({ role }: { role: UserRole }) {
-  if (role === 'super_admin') {
+  if (role === 'owner') {
     return (
       <span className="inline-flex items-center gap-1 rounded-full border border-indigo-300/35 bg-indigo-400/15 px-2.5 py-0.5 text-[11px] font-medium text-indigo-100">
         <ShieldCheck className="h-3 w-3 text-indigo-200" />
-        Super Admin
+        Owner
       </span>
     )
   }
@@ -304,7 +367,7 @@ export function ToastStack({
               type="button"
               onClick={() => onDismiss(toast.id)}
               aria-label="Dismiss notification"
-              className="rounded-lg p-1 text-slate-400 transition hover:bg-white/10 hover:text-slate-100"
+              className="cursor-pointer rounded-lg p-1 text-slate-400 transition hover:bg-white/10 hover:text-slate-100"
             >
               <X className="h-3.5 w-3.5" />
             </button>

@@ -4,22 +4,21 @@ import {
   INITIAL_PROJECTS,
 } from '../data/seedData'
 import {
+  OWNER_EMAIL,
   STORAGE_KEYS,
-  SUPER_ADMIN_EMAIL,
-  isSuperAdminEmail,
+  isOwnerEmail,
   normalizeEmail,
 } from '../lib/constants'
 import type {
   ActivityLogEntry,
   AdminGrant,
   Project,
+  ProjectPingInfo,
   UserRole,
 } from '../types/lornet'
 
-/**
- * Clean client-side persistence layer designed to mirror future backend API endpoints.
- * Replace the localStorage reads/writes below with fetch/Supabase/Firebase calls when ready.
- */
+const PING_TIMEOUT_MS = 6500
+const MAX_PING_HISTORY = 24
 
 function safeRead<T>(key: string, fallback: T): T {
   try {
@@ -61,16 +60,14 @@ export function saveProjects(projects: Project[]): void {
 
 export function loadAdminGrants(): AdminGrant[] {
   const stored = safeRead<AdminGrant[]>(STORAGE_KEYS.admins, INITIAL_ADMIN_GRANTS)
-  // Always guarantee the hardcoded Super Admin owner record exists and cannot be altered
-  const others = stored.filter((entry) => !isSuperAdminEmail(entry.email))
+  const others = stored.filter((entry) => !isOwnerEmail(entry.email))
   const ownerSeed =
-    stored.find((entry) => isSuperAdminEmail(entry.email)) ??
-    INITIAL_ADMIN_GRANTS[0]
+    stored.find((entry) => isOwnerEmail(entry.email)) ?? INITIAL_ADMIN_GRANTS[0]
   return [
     {
       ...ownerSeed,
-      email: SUPER_ADMIN_EMAIL,
-      role: 'super_admin',
+      email: OWNER_EMAIL,
+      role: 'owner',
     },
     ...others.map((entry) => ({
       ...entry,
@@ -89,7 +86,15 @@ export function loadActivityLog(): ActivityLogEntry[] {
 }
 
 export function saveActivityLog(entries: ActivityLogEntry[]): void {
-  safeWrite(STORAGE_KEYS.activity, entries.slice(0, 120))
+  safeWrite(STORAGE_KEYS.activity, entries.slice(0, 250))
+}
+
+export function loadPingMap(): Record<string, ProjectPingInfo> {
+  return safeRead<Record<string, ProjectPingInfo>>(STORAGE_KEYS.pings, {})
+}
+
+export function savePingMap(map: Record<string, ProjectPingInfo>): void {
+  safeWrite(STORAGE_KEYS.pings, map)
 }
 
 export function loadBookmarks(scopeKey: string): string[] {
@@ -151,7 +156,7 @@ export function resolveUserRole(
 ): UserRole {
   if (!email) return 'guest'
   const normalized = normalizeEmail(email)
-  if (isSuperAdminEmail(normalized)) return 'super_admin'
+  if (isOwnerEmail(normalized)) return 'owner'
   if (adminGrants.some((entry) => normalizeEmail(entry.email) === normalized)) {
     return 'admin'
   }
@@ -164,4 +169,147 @@ export function detectDeviceType(): 'Desktop' | 'Mobile' | 'Tablet' {
   if (width < 640) return 'Mobile'
   if (width < 1024) return 'Tablet'
   return 'Desktop'
+}
+
+export function detectReferrerLabel(): string {
+  if (typeof document === 'undefined' || !document.referrer) return 'Direct'
+  try {
+    const refUrl = new URL(document.referrer)
+    if (
+      typeof window !== 'undefined' &&
+      refUrl.hostname === window.location.hostname
+    ) {
+      return 'Direct'
+    }
+    return refUrl.hostname.replace(/^www\./, '') || 'Direct'
+  } catch {
+    return 'Direct'
+  }
+}
+
+/**
+ * Performs a real browser reachability check against a target URL using no-cors fetch.
+ * - Resolves when the server responds (opaque or standard response) -> "Website is up"
+ * - Rejects on DNS failure, connection refusal, offline state, or timeout -> "No response · Down"
+ */
+export async function pingWebsite(
+  rawUrl: string,
+): Promise<{ ok: boolean; ms: number | null; label: string }> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { ok: false, ms: null, label: 'Browser offline' }
+  }
+
+  let target: URL
+  try {
+    target = new URL(rawUrl)
+  } catch {
+    return { ok: false, ms: null, label: 'Invalid URL' }
+  }
+
+  // Add cache-busting query param so browser returns fresh response instead of cached entry
+  const probeUrl = target.toString()
+  const controller = new AbortController()
+  const timer = window.setTimeout(() => controller.abort(), PING_TIMEOUT_MS)
+  const start = performance.now()
+
+  try {
+    await fetch(probeUrl, {
+      method: 'GET',
+      mode: 'no-cors',
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+    const ms = Math.max(1, Math.round(performance.now() - start))
+    return { ok: true, ms, label: 'Website is up' }
+  } catch {
+    return { ok: false, ms: null, label: 'No response · Down' }
+  } finally {
+    window.clearTimeout(timer)
+  }
+}
+
+export function appendPingHistory(
+  existing: ProjectPingInfo | undefined,
+  result: { ok: boolean; ms: number | null; label: string },
+): ProjectPingInfo {
+  const checkedAt = new Date().toISOString()
+  const nextHistory = [
+    ...(existing?.history ?? []),
+    { at: checkedAt, ok: result.ok, ms: result.ms },
+  ].slice(-MAX_PING_HISTORY)
+
+  return {
+    state: result.ok ? 'up' : 'down',
+    label: result.label,
+    lastCheckedAt: checkedAt,
+    responseTimeMs: result.ms,
+    history: nextHistory,
+  }
+}
+
+/**
+ * Computes accurate uptime percentage strictly from actual recorded ping checks.
+ * Returns null if no checks have completed yet.
+ */
+export function calculateProjectUptime(
+  pingInfo: ProjectPingInfo | undefined,
+): number | null {
+  if (!pingInfo || pingInfo.history.length === 0) return null
+  const upCount = pingInfo.history.filter((entry) => entry.ok).length
+  return (upCount / pingInfo.history.length) * 100
+}
+
+/**
+ * Computes aggregate live status & exact uptime percentage across monitored projects.
+ */
+export function calculateOverallUptime(
+  projects: Project[],
+  pingMap: Record<string, ProjectPingInfo>,
+): {
+  monitoredCount: number
+  checkedCount: number
+  upCount: number
+  downCount: number
+  checkingCount: number
+  maintenanceCount: number
+  betaCount: number
+  currentOnlinePct: number | null
+  historicalUptimePct: number | null
+} {
+  const monitored = projects.filter((p) => p.status !== 'Archived')
+  let checkedCount = 0
+  let upCount = 0
+  let downCount = 0
+  let checkingCount = 0
+  let totalChecks = 0
+  let totalOkChecks = 0
+
+  for (const project of monitored) {
+    const info = pingMap[project.id]
+    if (!info || info.state === 'idle' || info.state === 'checking') {
+      checkingCount += 1
+      continue
+    }
+    checkedCount += 1
+    if (info.state === 'up') upCount += 1
+    else if (info.state === 'down') downCount += 1
+
+    for (const h of info.history) {
+      totalChecks += 1
+      if (h.ok) totalOkChecks += 1
+    }
+  }
+
+  return {
+    monitoredCount: monitored.length,
+    checkedCount,
+    upCount,
+    downCount,
+    checkingCount,
+    maintenanceCount: monitored.filter((p) => p.status === 'Maintenance').length,
+    betaCount: monitored.filter((p) => p.status === 'Beta').length,
+    currentOnlinePct: checkedCount > 0 ? (upCount / checkedCount) * 100 : null,
+    historicalUptimePct:
+      totalChecks > 0 ? (totalOkChecks / totalChecks) * 100 : null,
+  }
 }

@@ -1,19 +1,20 @@
 import type { AccentTheme, ProjectCategory, ProjectStatus } from '../types/lornet'
 
 /**
- * Primary Super Admin owner account.
+ * Primary Owner account.
  * Exclusive authority to grant/revoke Admin access and cannot be modified or removed.
  */
-export const SUPER_ADMIN_EMAIL = 'lolfaw99@gmail.com'
+export const OWNER_EMAIL = 'lolfaw99@gmail.com'
 
 export const STORAGE_KEYS = {
-  projects: 'lornet.v1.projects',
-  admins: 'lornet.v1.admins',
-  session: 'lornet.v1.session',
-  bookmarks: 'lornet.v1.bookmarks',
-  activity: 'lornet.v1.activity',
-  guestId: 'lornet.v1.guest_id',
-  bannerDismissed: 'lornet.v1.banner_dismissed',
+  projects: 'lornet.v2.projects',
+  admins: 'lornet.v2.admins',
+  session: 'lornet.v2.session',
+  bookmarks: 'lornet.v2.bookmarks',
+  activity: 'lornet.v2.activity',
+  pings: 'lornet.v2.pings',
+  guestId: 'lornet.v2.guest_id',
+  bannerDismissed: 'lornet.v2.banner_dismissed',
 } as const
 
 export const PROJECT_CATEGORIES: readonly ProjectCategory[] = [
@@ -25,9 +26,11 @@ export const PROJECT_CATEGORIES: readonly ProjectCategory[] = [
 ] as const
 
 export const PROJECT_STATUSES: readonly ProjectStatus[] = [
+  'Up',
   'Live',
   'Beta',
   'Maintenance',
+  'Down',
   'Archived',
 ] as const
 
@@ -86,7 +89,7 @@ export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase()
 }
 
-export function isSuperAdminEmail(email: string | null | undefined): boolean {
+export function isOwnerEmail(email: string | null | undefined): boolean {
   if (!email) return false
-  return normalizeEmail(email) === SUPER_ADMIN_EMAIL
+  return normalizeEmail(email) === OWNER_EMAIL
 }

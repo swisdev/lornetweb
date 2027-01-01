@@ -1,36 +1,30 @@
 import { Lock, Mail, ShieldCheck, Trash2, UserPlus } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { useLornet } from '../../context/LornetContext'
-import { SUPER_ADMIN_EMAIL, isSuperAdminEmail } from '../../lib/constants'
+import { OWNER_EMAIL, isOwnerEmail } from '../../lib/constants'
 import { formatRelativeTime } from '../../lib/format'
 import type { AdminGrant } from '../../types/lornet'
 import { ConfirmModal, GlassCard, RoleBadge } from '../GlassPrimitives'
 
-/**
- * Super Admin exclusive role management panel.
- * Strictly restricted to lolfaw99@gmail.com.
- */
 export function AdminRolesManager() {
-  const { admins, isSuperAdmin, grantAdmin, revokeAdmin } = useLornet()
+  const { admins, isOwner, grantAdmin, revokeAdmin } = useLornet()
 
   const [email, setEmail] = useState('')
   const [label, setLabel] = useState('')
   const [error, setError] = useState('')
   const [pendingRevoke, setPendingRevoke] = useState<AdminGrant | null>(null)
 
-  if (!isSuperAdmin) {
+  if (!isOwner) {
     return (
       <GlassCard className="flex flex-col items-center p-12 text-center">
         <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-amber-300/25 bg-amber-400/10 text-amber-200">
           <Lock className="h-5 w-5" />
         </div>
         <h3 className="font-display mt-4 text-lg font-bold text-white">
-          Super Admin Authority Required
+          Owner Access Required
         </h3>
         <p className="mt-2 max-w-md text-sm leading-relaxed text-slate-300">
-          Only the primary owner account (
-          <span className="font-mono text-indigo-200">{SUPER_ADMIN_EMAIL}</span>)
-          can grant, modify, or revoke Admin permissions.
+          Only the primary Owner account can grant or revoke Admin access.
         </p>
       </GlassCard>
     )
@@ -52,14 +46,14 @@ export function AdminRolesManager() {
     <div className="space-y-5">
       <div>
         <h2 className="font-display text-xl font-bold tracking-tight text-white sm:text-2xl">
-          Admin Access & RBAC
+          Admin Access
         </h2>
         <p className="mt-0.5 text-sm text-slate-400">
-          Exclusive owner controls. Grant Admin rights to trusted collaborators or revoke access anytime.
+          Manage which email addresses can add, edit, or delete websites in Lornet.
         </p>
       </div>
 
-      {/* Super Admin Lock Notice */}
+      {/* Owner protection banner */}
       <div className="glass-panel flex flex-col items-start justify-between gap-3 rounded-2xl border-indigo-300/20 px-5 py-4 sm:flex-row sm:items-center">
         <div className="flex items-start gap-3">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-indigo-300/30 bg-indigo-400/15 text-indigo-200">
@@ -70,12 +64,12 @@ export function AdminRolesManager() {
               Protected Owner Account
             </p>
             <p className="mt-0.5 text-xs text-slate-300">
-              <span className="font-mono text-indigo-100">{SUPER_ADMIN_EMAIL}</span>{' '}
-              is permanently bound as Super Admin and cannot be edited or removed by any account.
+              <span className="font-mono text-indigo-100">{OWNER_EMAIL}</span> is
+              permanently locked as the Owner and cannot be modified or removed.
             </p>
           </div>
         </div>
-        <RoleBadge role="super_admin" />
+        <RoleBadge role="owner" />
       </div>
 
       {/* Grant new admin form */}
@@ -84,7 +78,7 @@ export function AdminRolesManager() {
           Grant Admin Access
         </h3>
         <p className="mt-0.5 text-xs text-slate-400">
-          Delegated admins can manage projects and inspect analytics, but cannot manage admin roles.
+          Admins can manage websites and view traffic logs, but cannot edit admin permissions.
         </p>
 
         <form
@@ -111,7 +105,7 @@ export function AdminRolesManager() {
               type="text"
               value={label}
               onChange={(e) => setLabel(e.target.value)}
-              placeholder="Role note (e.g. Editor)"
+              placeholder="Label (optional)"
               className="glass-input h-10 w-full rounded-xl px-3.5 text-sm text-white placeholder:text-slate-500"
             />
           </div>
@@ -134,7 +128,7 @@ export function AdminRolesManager() {
         )}
       </GlassCard>
 
-      {/* Admin Roster Table */}
+      {/* Roster */}
       <div className="glass-panel overflow-hidden rounded-2xl">
         <div className="border-b border-white/[0.08] px-5 py-3.5">
           <p className="font-mono text-[11px] font-medium tracking-wider text-slate-400 uppercase">
@@ -144,7 +138,7 @@ export function AdminRolesManager() {
 
         <div className="divide-y divide-white/[0.06]">
           {admins.map((entry) => {
-            const owner = isSuperAdminEmail(entry.email)
+            const owner = isOwnerEmail(entry.email)
             return (
               <div
                 key={entry.id}
@@ -158,11 +152,7 @@ export function AdminRolesManager() {
                     <RoleBadge role={entry.role} />
                   </div>
                   <p className="mt-1 text-xs text-slate-400">
-                    {entry.label} · Granted by{' '}
-                    <span className="font-mono text-slate-300">
-                      {entry.grantedBy}
-                    </span>{' '}
-                    · Active {formatRelativeTime(entry.lastActiveAt)}
+                    {entry.label} · Active {formatRelativeTime(entry.lastActiveAt)}
                   </p>
                 </div>
 
@@ -170,7 +160,7 @@ export function AdminRolesManager() {
                   {owner ? (
                     <span className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-1.5 font-mono text-[11px] text-slate-400">
                       <Lock className="h-3 w-3" />
-                      Immutable
+                      Protected
                     </span>
                   ) : (
                     <button
@@ -192,8 +182,8 @@ export function AdminRolesManager() {
       <ConfirmModal
         open={Boolean(pendingRevoke)}
         title="Revoke Admin Access?"
-        description={`${pendingRevoke?.email ?? ''} will immediately lose access to the Lornet Admin Portal and revert to a standard member account.`}
-        confirmLabel="Revoke Role"
+        description={`${pendingRevoke?.email ?? ''} will immediately lose Admin Panel access and revert to a standard member account.`}
+        confirmLabel="Revoke Access"
         tone="warning"
         onCancel={() => setPendingRevoke(null)}
         onConfirm={() => {

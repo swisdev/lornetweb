@@ -2,22 +2,26 @@ import { motion } from 'framer-motion'
 import { ArrowUpRight, Bookmark, Eye } from 'lucide-react'
 import { ACCENT_THEMES } from '../lib/constants'
 import { extractHostname, formatCompactNumber } from '../lib/format'
-import type { Project } from '../types/lornet'
-import { GlassCard, StatusBadge } from './GlassPrimitives'
+import type { Project, ProjectPingInfo } from '../types/lornet'
+import { GlassCard, PingBadge, StatusBadge } from './GlassPrimitives'
 
-function ProjectPreviewArtwork({ project }: { project: Project }) {
+function ProjectPreviewArtwork({
+  project,
+  ping,
+}: {
+  project: Project
+  ping: ProjectPingInfo | undefined
+}) {
   const accent =
     ACCENT_THEMES.find((t) => t.id === project.accent) ?? ACCENT_THEMES[0]
   const hostname = extractHostname(project.url)
 
   return (
     <div className="relative h-32 w-full overflow-hidden rounded-xl border border-white/[0.08] bg-[#090d16]/80">
-      {/* Accent atmospheric wash */}
       <div
         className={`absolute inset-0 bg-gradient-to-br ${accent.glow} opacity-90 transition-opacity duration-500 group-hover:opacity-100`}
       />
 
-      {/* Fine perspective dot grid */}
       <div
         className="absolute inset-0 opacity-30"
         style={{
@@ -27,7 +31,6 @@ function ProjectPreviewArtwork({ project }: { project: Project }) {
         }}
       />
 
-      {/* Minimal browser chrome frame */}
       <div className="relative z-10 flex h-full flex-col justify-between p-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
@@ -40,7 +43,6 @@ function ProjectPreviewArtwork({ project }: { project: Project }) {
           </span>
         </div>
 
-        {/* Stylized abstract UI skeleton reacting softly on hover */}
         <div className="flex items-end justify-between gap-3 transition-transform duration-500 ease-out group-hover:-translate-y-1">
           <div className="flex-1 space-y-1.5">
             <div className="h-2 w-16 rounded-full bg-white/28" />
@@ -56,13 +58,17 @@ function ProjectPreviewArtwork({ project }: { project: Project }) {
             </div>
           </div>
 
-          <div className="flex flex-col items-end gap-1 rounded-lg border border-white/10 bg-black/30 px-2.5 py-1.5 backdrop-blur-sm">
-            <span
-              className="font-mono text-[11px] font-semibold text-white tabular-nums"
-            >
-              {formatCompactNumber(project.monthlyVisits)}
+          <div className="flex flex-col items-end gap-1 rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 backdrop-blur-sm">
+            <span className="font-mono text-[11px] font-semibold text-white tabular-nums">
+              {ping?.state === 'up' && ping.responseTimeMs !== null
+                ? `${ping.responseTimeMs}ms`
+                : formatCompactNumber(project.visits)}
             </span>
-            <span className="font-mono text-[9px] text-slate-400">visits/mo</span>
+            <span className="font-mono text-[9px] text-slate-400">
+              {ping?.state === 'up' && ping.responseTimeMs !== null
+                ? 'latency'
+                : 'launches'}
+            </span>
           </div>
         </div>
       </div>
@@ -72,6 +78,7 @@ function ProjectPreviewArtwork({ project }: { project: Project }) {
 
 interface ProjectCardProps {
   project: Project
+  ping: ProjectPingInfo | undefined
   index: number
   isBookmarked: boolean
   onToggleBookmark: () => void
@@ -81,6 +88,7 @@ interface ProjectCardProps {
 
 export function ProjectCard({
   project,
+  ping,
   index,
   isBookmarked,
   onToggleBookmark,
@@ -113,10 +121,10 @@ export function ProjectCard({
           }}
           className="cursor-pointer focus:outline-none"
         >
-          <ProjectPreviewArtwork project={project} />
+          <ProjectPreviewArtwork project={project} ping={ping} />
         </div>
 
-        {/* Meta row */}
+        {/* Status & category row */}
         <div className="mt-4 flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <StatusBadge status={project.status} />
@@ -141,8 +149,22 @@ export function ProjectCard({
           </button>
         </div>
 
+        {/* Live ping response line */}
+        <div className="mt-2.5 flex items-center justify-between gap-2">
+          {project.status === 'Archived' ? (
+            <span className="font-mono text-[10px] text-slate-500">
+              Monitoring paused
+            </span>
+          ) : (
+            <PingBadge ping={ping} />
+          )}
+          <span className="shrink-0 font-mono text-[10px] text-slate-500 tabular-nums">
+            {project.visits} {project.visits === 1 ? 'launch' : 'launches'}
+          </span>
+        </div>
+
         {/* Title & description */}
-        <div className="mt-3 flex-1">
+        <div className="mt-2.5 flex-1">
           <div className="flex items-baseline justify-between gap-2">
             <h3 className="font-display truncate text-[17px] font-semibold tracking-tight text-white">
               {project.title}

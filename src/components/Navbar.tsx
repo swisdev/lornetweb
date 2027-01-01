@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useLornet } from '../context/LornetContext'
+import { calculateOverallUptime } from '../services/lornetService'
 import { LornetLogoMark, RoleBadge } from './GlassPrimitives'
 
 export function Navbar() {
@@ -23,13 +24,16 @@ export function Navbar() {
     signOut,
     bookmarks,
     projects,
+    pingMap,
   } = useLornet()
 
   const [menuOpen, setMenuOpen] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [hiddenOnScroll, setHiddenOnScroll] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
+  const lastScrollYRef = useRef(0)
 
-  const liveCount = projects.filter((p) => p.status === 'Live').length
+  const summary = calculateOverallUptime(projects, pingMap)
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -41,8 +45,66 @@ export function Navbar() {
     return () => document.removeEventListener('mousedown', onDocClick)
   }, [])
 
+  // Smooth auto-hide on scroll down, reveal on scroll up
+  useEffect(() => {
+    lastScrollYRef.current = window.scrollY
+    let ticking = false
+
+    const handleScroll = () => {
+      if (ticking) return
+      ticking = true
+      window.requestAnimationFrame(() => {
+        const currentY = window.scrollY
+        const delta = currentY - lastScrollYRef.current
+
+        if (currentY < 60) {
+          setHiddenOnScroll(false)
+        } else if (delta > 8 && currentY > 96) {
+          setHiddenOnScroll(true)
+        } else if (delta < -6) {
+          setHiddenOnScroll(false)
+        }
+
+        lastScrollYRef.current = currentY
+        ticking = false
+      })
+    }
+
+    window.addEventListener('scroll', handleScroll, { passive: true })
+    return () => window.removeEventListener('scroll', handleScroll)
+  }, [])
+
+  const isHidden = hiddenOnScroll && !menuOpen && !mobileOpen
+
+  const indicatorColor =
+    summary.downCount > 0
+      ? 'bg-rose-400'
+      : summary.checkedCount === 0
+        ? 'bg-sky-300'
+        : 'bg-emerald-400'
+
+  const indicatorLabel =
+    summary.monitoredCount === 0
+      ? '0 Websites'
+      : summary.checkedCount === 0
+        ? `Checking ${summary.monitoredCount}…`
+        : `${summary.upCount}/${summary.monitoredCount} Up`
+
   return (
-    <header className="sticky top-0 z-50 px-3 pt-3 sm:px-6 sm:pt-4">
+    <motion.header
+      initial={false}
+      animate={{
+        y: isHidden ? -104 : 0,
+        opacity: isHidden ? 0 : 1,
+      }}
+      transition={{
+        duration: 0.32,
+        ease: [0.22, 1, 0.36, 1],
+      }}
+      className={`sticky top-0 z-50 px-3 pt-3 sm:px-6 sm:pt-4 ${
+        isHidden ? 'pointer-events-none' : 'pointer-events-auto'
+      }`}
+    >
       <div className="glass-nav mx-auto flex h-14 max-w-7xl items-center justify-between rounded-2xl px-3.5 sm:h-[60px] sm:px-5">
         {/* Left: Brand */}
         <div className="flex items-center gap-3">
@@ -66,11 +128,17 @@ export function Navbar() {
 
           <div className="hidden items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1 lg:flex">
             <span className="relative flex h-1.5 w-1.5">
-              <span className="status-pulse-ring absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
-              <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              {summary.downCount === 0 && (
+                <span
+                  className={`status-pulse-ring absolute inline-flex h-full w-full rounded-full ${indicatorColor}`}
+                />
+              )}
+              <span
+                className={`relative inline-flex h-1.5 w-1.5 rounded-full ${indicatorColor}`}
+              />
             </span>
             <span className="font-mono text-[11px] text-slate-300 tabular-nums">
-              {liveCount} Live Systems
+              {indicatorLabel}
             </span>
           </div>
         </div>
@@ -128,11 +196,6 @@ export function Navbar() {
             <span className="relative z-10 flex items-center gap-1.5">
               <ShieldCheck className="h-3.5 w-3.5" />
               Admin Portal
-              {!canAccessAdmin && (
-                <span className="rounded bg-white/8 px-1.5 py-0.5 font-mono text-[9px] text-slate-400">
-                  LOCK
-                </span>
-              )}
             </span>
           </button>
         </nav>
@@ -300,21 +363,14 @@ export function Navbar() {
                   setMobileOpen(false)
                   setView('admin')
                 }}
-                className={`flex cursor-pointer items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-medium ${
+                className={`flex cursor-pointer items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm font-medium ${
                   view === 'admin'
                     ? 'bg-indigo-400/15 text-indigo-100'
                     : 'text-slate-300 hover:bg-white/6'
                 }`}
               >
-                <span className="flex items-center gap-2.5">
-                  <ShieldCheck className="h-4 w-4" />
-                  Admin Portal
-                </span>
-                {!canAccessAdmin && (
-                  <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
-                    Auth Required
-                  </span>
-                )}
+                <ShieldCheck className="h-4 w-4" />
+                Admin Portal
               </button>
               {!session.isAuthenticated && (
                 <button
@@ -333,6 +389,6 @@ export function Navbar() {
           </motion.div>
         )}
       </AnimatePresence>
-    </header>
+    </motion.header>
   )
 }

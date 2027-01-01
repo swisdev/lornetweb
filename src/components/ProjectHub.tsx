@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { Bookmark, Search, SlidersHorizontal, X } from 'lucide-react'
+import { Bookmark, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useLornet } from '../context/LornetContext'
 import { PROJECT_CATEGORIES } from '../lib/constants'
@@ -10,13 +10,28 @@ import { ProjectPreviewModal } from './ProjectPreviewModal'
 type SortOption = 'featured' | 'visits' | 'recent' | 'name'
 
 export function ProjectHub() {
-  const { projects, bookmarks, toggleBookmark, recordActivity } = useLornet()
+  const {
+    projects,
+    pingMap,
+    isPingingAll,
+    pingAllProjects,
+    pingProject,
+    bookmarks,
+    toggleBookmark,
+    recordActivity,
+    recordProjectLaunch,
+  } = useLornet()
 
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<'All' | ProjectCategory>('All')
   const [savedOnly, setSavedOnly] = useState(false)
   const [sortBy, setSortBy] = useState<SortOption>('featured')
-  const [selected, setSelected] = useState<Project | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+
+  const selected: Project | null = useMemo(
+    () => (selectedId ? projects.find((p) => p.id === selectedId) ?? null : null),
+    [projects, selectedId],
+  )
 
   const categoryCounts = useMemo(() => {
     const counts: Record<string, number> = { All: projects.length }
@@ -36,32 +51,28 @@ export function ProjectHub() {
         project.title.toLowerCase().includes(q) ||
         project.description.toLowerCase().includes(q) ||
         project.category.toLowerCase().includes(q) ||
+        project.status.toLowerCase().includes(q) ||
         project.tags.some((tag) => tag.toLowerCase().includes(q)) ||
         project.url.toLowerCase().includes(q)
       )
     })
 
     return [...list].sort((a, b) => {
-      if (sortBy === 'visits') return b.monthlyVisits - a.monthlyVisits
+      if (sortBy === 'visits') return b.visits - a.visits
       if (sortBy === 'recent') {
         return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
       }
       if (sortBy === 'name') return a.title.localeCompare(b.title)
-      // featured
       if (Boolean(b.featured) !== Boolean(a.featured)) {
         return b.featured ? 1 : -1
       }
-      return b.monthlyVisits - a.monthlyVisits
+      return b.visits - a.visits
     })
   }, [projects, bookmarks, query, category, savedOnly, sortBy])
 
   const handleCategoryChange = (next: 'All' | ProjectCategory) => {
     setCategory(next)
-    recordActivity(
-      'Filter',
-      'Project Hub',
-      `Filtered directory by category: ${next}`,
-    )
+    recordActivity('Filter', 'Project Hub', `Filtered directory by ${next}`)
   }
 
   const handleSearchBlur = () => {
@@ -92,14 +103,25 @@ export function ProjectHub() {
               Directory
             </p>
             <h2 className="font-display mt-1.5 text-2xl font-bold tracking-tight text-white sm:text-3xl">
-              Hosted Projects
+              Hosted Websites
             </h2>
             <p className="mt-1 text-sm text-slate-400">
-              Browse live deployments, filter by category, or bookmark favorites for fast access.
+              Live reachability is automatically checked every 60 seconds from your browser.
             </p>
           </div>
 
           <div className="flex items-center gap-2 self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => void pingAllProjects(true)}
+              disabled={isPingingAll || projects.length === 0}
+              className="glass-btn-secondary inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-3 w-3 ${isPingingAll ? 'animate-spin' : ''}`}
+              />
+              {isPingingAll ? 'Checking…' : 'Ping All'}
+            </button>
             <span className="glass-pill rounded-full px-3 py-1 font-mono text-xs text-slate-300 tabular-nums">
               {filtered.length} of {projects.length} shown
             </span>
@@ -109,7 +131,6 @@ export function ProjectHub() {
         {/* Search & Filter control surface */}
         <div className="glass-panel mt-6 rounded-2xl p-3.5 sm:p-4">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-            {/* Search input */}
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
@@ -117,7 +138,7 @@ export function ProjectHub() {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onBlur={handleSearchBlur}
-                placeholder="Search projects, tags, or URLs..."
+                placeholder="Search websites, statuses, tags, or URLs..."
                 className="glass-input h-10 w-full rounded-xl pr-9 pl-10 text-sm text-slate-100 placeholder:text-slate-500"
               />
               {query && (
@@ -132,7 +153,6 @@ export function ProjectHub() {
               )}
             </div>
 
-            {/* Secondary controls */}
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
@@ -165,7 +185,7 @@ export function ProjectHub() {
                     Featured first
                   </option>
                   <option value="visits" className="bg-[#0c111d]">
-                    Most visited
+                    Most launched
                   </option>
                   <option value="recent" className="bg-[#0c111d]">
                     Recently updated
@@ -178,7 +198,6 @@ export function ProjectHub() {
             </div>
           </div>
 
-          {/* Category pills */}
           <div className="mt-3.5 flex items-center gap-1.5 overflow-x-auto pb-1">
             {(['All', ...PROJECT_CATEGORIES] as const).map((cat) => {
               const active = category === cat
@@ -221,24 +240,19 @@ export function ProjectHub() {
                 <ProjectCard
                   key={project.id}
                   project={project}
+                  ping={pingMap[project.id]}
                   index={index}
                   isBookmarked={bookmarks.includes(project.id)}
                   onToggleBookmark={() => toggleBookmark(project.id)}
                   onInspect={() => {
-                    setSelected(project)
+                    setSelectedId(project.id)
                     recordActivity(
                       'Page View',
                       project.title,
-                      'Opened project preview modal',
+                      'Opened project details modal',
                     )
                   }}
-                  onLaunch={() => {
-                    recordActivity(
-                      'Project Launch',
-                      project.title,
-                      `Launched ${project.url} from directory card`,
-                    )
-                  }}
+                  onLaunch={() => recordProjectLaunch(project, 'directory card')}
                 />
               ))}
             </AnimatePresence>
@@ -253,37 +267,39 @@ export function ProjectHub() {
               <Search className="h-5 w-5" />
             </div>
             <h3 className="font-display mt-4 text-base font-semibold text-white">
-              No matching projects
+              {projects.length === 0 ? 'No websites yet' : 'No matching websites'}
             </h3>
             <p className="mt-1 max-w-sm text-sm text-slate-400">
-              Try adjusting your search query or switching back to all categories.
+              {projects.length === 0
+                ? 'Sign in to the Admin Portal to add your first website.'
+                : 'Try adjusting your search query or switching back to all categories.'}
             </p>
-            <button
-              type="button"
-              onClick={resetFilters}
-              className="glass-btn-secondary mt-5 cursor-pointer rounded-xl px-4 py-2 text-xs font-medium"
-            >
-              Reset filters
-            </button>
+            {projects.length > 0 && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="glass-btn-secondary mt-5 cursor-pointer rounded-xl px-4 py-2 text-xs font-medium"
+              >
+                Reset filters
+              </button>
+            )}
           </motion.div>
         )}
       </div>
 
       <ProjectPreviewModal
         project={selected}
-        onClose={() => setSelected(null)}
+        ping={selected ? pingMap[selected.id] : undefined}
+        onClose={() => setSelectedId(null)}
         isBookmarked={selected ? bookmarks.includes(selected.id) : false}
         onToggleBookmark={() => {
           if (selected) toggleBookmark(selected.id)
         }}
+        onPingNow={() => {
+          if (selected) void pingProject(selected.id)
+        }}
         onLaunch={() => {
-          if (selected) {
-            recordActivity(
-              'Project Launch',
-              selected.title,
-              `Launched ${selected.url} from preview modal`,
-            )
-          }
+          if (selected) recordProjectLaunch(selected, 'details modal')
         }}
       />
     </section>

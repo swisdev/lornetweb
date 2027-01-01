@@ -1,32 +1,73 @@
 import { motion } from 'framer-motion'
-import { ArrowDownRight, ArrowRight, Bookmark, Layers, Activity, Globe2 } from 'lucide-react'
+import {
+  Activity,
+  ArrowDownRight,
+  ArrowRight,
+  Bookmark,
+  Globe2,
+  Layers,
+  RefreshCw,
+} from 'lucide-react'
 import { useLornet } from '../context/LornetContext'
+import { calculateOverallUptime } from '../services/lornetService'
 import { AnimatedNumber } from './GlassPrimitives'
 
 export function Hero() {
-  const { projects, bookmarks, setView, openAuthModal, session } = useLornet()
+  const {
+    projects,
+    pingMap,
+    isPingingAll,
+    pingAllProjects,
+    bookmarks,
+    setView,
+    openAuthModal,
+    session,
+    canAccessAdmin,
+  } = useLornet()
 
-  const liveProjects = projects.filter((p) => p.status === 'Live').length
-  const totalMonthlyVisits = projects.reduce((sum, p) => sum + p.monthlyVisits, 0)
+  const summary = calculateOverallUptime(projects, pingMap)
+  const totalLaunches = projects.reduce((sum, p) => sum + p.visits, 0)
+
+  const uptimePct = summary.historicalUptimePct ?? summary.currentOnlinePct
+
+  const statusDotColor =
+    summary.monitoredCount === 0
+      ? 'bg-slate-400'
+      : summary.checkedCount === 0
+        ? 'bg-sky-300'
+        : summary.downCount === 0
+          ? 'bg-emerald-400'
+          : summary.upCount === 0
+            ? 'bg-rose-400'
+            : 'bg-amber-300'
+
+  const statusMessage =
+    summary.monitoredCount === 0
+      ? 'No websites added yet'
+      : summary.checkedCount === 0
+        ? `Pinging ${summary.monitoredCount} websites…`
+        : summary.downCount === 0
+          ? `All ${summary.upCount} monitored websites are up`
+          : summary.upCount === 0
+            ? `All ${summary.downCount} monitored websites did not respond`
+            : `${summary.upCount} of ${summary.checkedCount} websites up · ${summary.downCount} down`
 
   const stats = [
     {
-      label: 'Hosted Projects',
+      label: 'Hosted Websites',
       value: projects.length,
       icon: Layers,
       accent: 'text-indigo-200',
     },
     {
-      label: 'Online Right Now',
-      value: liveProjects,
+      label: 'Responding Now',
+      value: summary.upCount,
       icon: Globe2,
       accent: 'text-emerald-200',
     },
     {
-      label: 'Monthly Visits',
-      value: totalMonthlyVisits / 1000,
-      decimals: 1,
-      suffix: 'K',
+      label: 'Recorded Launches',
+      value: totalLaunches,
       icon: Activity,
       accent: 'text-sky-200',
     },
@@ -63,18 +104,38 @@ export function Hero() {
         animate="show"
         className="mx-auto max-w-5xl text-center"
       >
-        {/* Status pill */}
+        {/* Live computed status pill */}
         <motion.div variants={item} className="flex justify-center">
-          <span className="glass-pill inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-medium text-slate-200">
-            <span className="relative flex h-2 w-2">
-              <span className="status-pulse-ring absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+          <div className="glass-pill inline-flex flex-wrap items-center justify-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-medium text-slate-200">
+            <span className="relative flex h-2 w-2 shrink-0">
+              {summary.downCount === 0 && summary.checkedCount > 0 && (
+                <span
+                  className={`status-pulse-ring absolute inline-flex h-full w-full rounded-full ${statusDotColor}`}
+                />
+              )}
+              <span
+                className={`relative inline-flex h-2 w-2 rounded-full ${statusDotColor}`}
+              />
             </span>
-            All core Lornet deployments operational
-            <span className="hidden font-mono text-[11px] text-slate-400 sm:inline">
-              · 99.94% avg uptime
-            </span>
-          </span>
+            <span>{statusMessage}</span>
+            {uptimePct !== null && (
+              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                · {uptimePct.toFixed(uptimePct % 1 === 0 ? 0 : 2)}% uptime
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => void pingAllProjects(true)}
+              disabled={isPingingAll || summary.monitoredCount === 0}
+              aria-label="Ping all websites now"
+              title="Re-check all websites now"
+              className="ml-0.5 inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-full border border-white/10 bg-white/[0.05] text-slate-300 transition hover:bg-white/12 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-2.5 w-2.5 ${isPingingAll ? 'animate-spin' : ''}`}
+              />
+            </button>
+          </div>
         </motion.div>
 
         {/* Headline */}
@@ -93,9 +154,9 @@ export function Hero() {
           variants={item}
           className="mx-auto mt-5 max-w-2xl text-[15px] leading-relaxed text-slate-300 sm:text-lg"
         >
-          Lornet is a central launchpad and living catalog for shipped web apps,
-          developer utilities, and interface experiments — built to keep every
-          deployment easy to find, inspect, and manage.
+          Lornet is a central launchpad and live status index for your web apps,
+          developer utilities, and deployed sites — built to stay clean,
+          searchable, and easy to manage.
         </motion.p>
 
         {/* Actions */}
@@ -111,15 +172,23 @@ export function Hero() {
             <ArrowDownRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5 group-hover:translate-y-0.5" />
           </a>
 
-          {session.isAuthenticated ? (
+          {canAccessAdmin ? (
             <button
               type="button"
               onClick={() => setView('admin')}
               className="glass-btn-secondary group inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl px-6 py-3 text-sm font-medium sm:w-auto"
             >
-              {session.role === 'member' ? 'Request Admin Access' : 'Open Admin Portal'}
+              Open Admin Portal
               <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
             </button>
+          ) : session.isAuthenticated ? (
+            <a
+              href="#projects"
+              className="glass-btn-secondary group inline-flex w-full items-center justify-center gap-2 rounded-xl px-6 py-3 text-sm font-medium sm:w-auto"
+            >
+              Saved Bookmarks ({bookmarks.length})
+              <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+            </a>
           ) : (
             <button
               type="button"
@@ -132,7 +201,7 @@ export function Hero() {
           )}
         </motion.div>
 
-        {/* Subtle interactive metrics ribbon */}
+        {/* Live metrics ribbon */}
         <motion.div
           variants={item}
           className="glass-panel mx-auto mt-12 grid max-w-4xl grid-cols-2 divide-x divide-y divide-white/[0.07] overflow-hidden rounded-2xl sm:mt-14 sm:grid-cols-4 sm:divide-y-0"
@@ -149,11 +218,7 @@ export function Hero() {
                   {stat.label}
                 </div>
                 <div className="font-mono mt-2 text-2xl font-semibold tracking-tight text-white sm:text-[26px]">
-                  <AnimatedNumber
-                    value={stat.value}
-                    decimals={stat.decimals ?? 0}
-                    suffix={stat.suffix ?? ''}
-                  />
+                  <AnimatedNumber value={stat.value} />
                 </div>
               </div>
             )

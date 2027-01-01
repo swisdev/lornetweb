@@ -5,32 +5,34 @@ import {
   Bookmark,
   Calendar,
   Globe2,
+  RefreshCw,
   Shield,
   X,
 } from 'lucide-react'
 import { useEffect } from 'react'
 import { ACCENT_THEMES } from '../lib/constants'
-import {
-  extractHostname,
-  formatCompactNumber,
-  formatRelativeTime,
-} from '../lib/format'
-import type { Project } from '../types/lornet'
-import { StatusBadge } from './GlassPrimitives'
+import { extractHostname, formatRelativeTime } from '../lib/format'
+import { calculateProjectUptime } from '../services/lornetService'
+import type { Project, ProjectPingInfo } from '../types/lornet'
+import { PingBadge, StatusBadge } from './GlassPrimitives'
 
 interface ProjectPreviewModalProps {
   project: Project | null
+  ping: ProjectPingInfo | undefined
   onClose: () => void
   isBookmarked: boolean
   onToggleBookmark: () => void
+  onPingNow: () => void
   onLaunch: () => void
 }
 
 export function ProjectPreviewModal({
   project,
+  ping,
   onClose,
   isBookmarked,
   onToggleBookmark,
+  onPingNow,
   onLaunch,
 }: ProjectPreviewModalProps) {
   useEffect(() => {
@@ -45,6 +47,8 @@ export function ProjectPreviewModal({
   const accent = project
     ? (ACCENT_THEMES.find((t) => t.id === project.accent) ?? ACCENT_THEMES[0])
     : ACCENT_THEMES[0]
+
+  const uptimePct = calculateProjectUptime(ping)
 
   return (
     <AnimatePresence>
@@ -67,7 +71,6 @@ export function ProjectPreviewModal({
             aria-modal="true"
             aria-labelledby="preview-modal-title"
           >
-            {/* Header artwork */}
             <div className="relative h-40 w-full overflow-hidden border-b border-white/10 bg-[#080c15]">
               <div
                 className={`absolute inset-0 bg-gradient-to-br ${accent.glow}`}
@@ -111,27 +114,44 @@ export function ProjectPreviewModal({
               </div>
             </div>
 
-            {/* Body */}
             <div className="p-6">
-              <div className="flex items-center gap-2 font-mono text-xs text-slate-400">
-                <Globe2 className="h-3.5 w-3.5 text-indigo-200" />
-                <span className="truncate">{extractHostname(project.url)}</span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-mono text-xs text-slate-400">
+                  <Globe2 className="h-3.5 w-3.5 text-indigo-200" />
+                  <span className="truncate">{extractHostname(project.url)}</span>
+                </div>
+                <div className="flex items-center gap-2.5">
+                  <PingBadge ping={ping} />
+                  {project.status !== 'Archived' && (
+                    <button
+                      type="button"
+                      onClick={onPingNow}
+                      disabled={ping?.state === 'checking'}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 font-mono text-[10px] text-slate-300 transition hover:bg-white/10 hover:text-white disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`h-2.5 w-2.5 ${ping?.state === 'checking' ? 'animate-spin' : ''}`}
+                      />
+                      Ping
+                    </button>
+                  )}
+                </div>
               </div>
 
               <p className="mt-3 text-[14.5px] leading-relaxed text-slate-200">
                 {project.description ||
-                  'No extended description provided for this project yet.'}
+                  'No extended description provided for this website yet.'}
               </p>
 
-              {/* Quick metrics */}
+              {/* Accurate live metrics */}
               <div className="mt-5 grid grid-cols-3 gap-3">
                 <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-3.5">
                   <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
                     <Activity className="h-3.5 w-3.5 text-sky-300" />
-                    Monthly Visits
+                    Launches
                   </div>
                   <p className="font-mono mt-1.5 text-lg font-semibold text-white tabular-nums">
-                    {formatCompactNumber(project.monthlyVisits)}
+                    {project.visits}
                   </p>
                 </div>
 
@@ -141,20 +161,43 @@ export function ProjectPreviewModal({
                     Uptime
                   </div>
                   <p className="font-mono mt-1.5 text-lg font-semibold text-white tabular-nums">
-                    {project.uptime}
+                    {uptimePct !== null
+                      ? `${uptimePct.toFixed(uptimePct % 1 === 0 ? 0 : 1)}%`
+                      : '—'}
                   </p>
                 </div>
 
                 <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-3.5">
                   <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
                     <Calendar className="h-3.5 w-3.5 text-indigo-200" />
-                    Updated
+                    Last Checked
                   </div>
-                  <p className="font-mono mt-1.5 text-lg font-semibold text-white">
-                    {formatRelativeTime(project.updatedAt)}
+                  <p className="font-mono mt-1.5 text-sm font-semibold text-white">
+                    {ping?.lastCheckedAt
+                      ? formatRelativeTime(ping.lastCheckedAt)
+                      : 'Pending'}
                   </p>
                 </div>
               </div>
+
+              {ping && ping.history.length > 0 && (
+                <div className="mt-4">
+                  <p className="mb-1.5 font-mono text-[10px] tracking-wider text-slate-400 uppercase">
+                    Recent Ping History ({ping.history.length} checks)
+                  </p>
+                  <div className="flex items-center gap-1">
+                    {ping.history.map((check, i) => (
+                      <span
+                        key={`${check.at}-${i}`}
+                        title={`${check.ok ? 'Up' : 'No response'}${check.ms !== null ? ` · ${check.ms}ms` : ''} · ${new Date(check.at).toLocaleTimeString()}`}
+                        className={`h-5 flex-1 rounded-sm transition hover:opacity-80 ${
+                          check.ok ? 'bg-emerald-400/75' : 'bg-rose-400/75'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {project.tags.length > 0 && (
                 <div className="mt-5 flex flex-wrap gap-2">
@@ -193,7 +236,7 @@ export function ProjectPreviewModal({
                   onClick={onLaunch}
                   className="glass-btn-primary inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold"
                 >
-                  Launch Project
+                  Open Website
                   <ArrowUpRight className="h-4 w-4" />
                 </a>
               </div>

@@ -84,9 +84,15 @@ export function ActivityLogView() {
     })
   }
 
-  const DeviceIcon = ({ device }: { device: 'Desktop' | 'Mobile' | 'Tablet' }) => {
-    if (device === 'Mobile') return <Smartphone className="h-3.5 w-3.5 text-slate-400" />
-    if (device === 'Tablet') return <Tablet className="h-3.5 w-3.5 text-slate-400" />
+  const DeviceIcon = ({
+    device,
+  }: {
+    device: 'Desktop' | 'Mobile' | 'Tablet'
+  }) => {
+    if (device === 'Mobile')
+      return <Smartphone className="h-3.5 w-3.5 text-slate-400" />
+    if (device === 'Tablet')
+      return <Tablet className="h-3.5 w-3.5 text-slate-400" />
     return <Monitor className="h-3.5 w-3.5 text-slate-400" />
   }
 
@@ -98,14 +104,15 @@ export function ActivityLogView() {
             User Activity Log
           </h2>
           <p className="mt-0.5 text-sm text-slate-400">
-            Track authenticated accounts and guest sessions with timestamps, actions, and session durations.
+            Real session log of page views, launches, ping checks, and admin changes.
           </p>
         </div>
 
         <button
           type="button"
           onClick={handleExportCsv}
-          className="glass-btn-secondary inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-medium"
+          disabled={filtered.length === 0}
+          className="glass-btn-secondary inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-medium disabled:opacity-50"
         >
           <Download className="h-3.5 w-3.5" />
           Export CSV ({filtered.length})
@@ -120,7 +127,7 @@ export function ActivityLogView() {
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search email, guest ID, project, or details..."
+            placeholder="Search email, guest ID, website, or details..."
             className="glass-input h-10 w-full rounded-xl pr-9 pl-10 text-sm text-white placeholder:text-slate-500"
           />
           {query && (
@@ -142,8 +149,8 @@ export function ActivityLogView() {
             aria-label="Filter by account status"
             className="glass-input h-10 rounded-xl px-3 text-xs font-medium text-slate-200"
           >
-            <option value="all" className="bg-[#0c111d]">All Account Statuses</option>
-            <option value="super_admin" className="bg-[#0c111d]">Super Admin</option>
+            <option value="all" className="bg-[#0c111d]">All Roles</option>
+            <option value="owner" className="bg-[#0c111d]">Owner</option>
             <option value="admin" className="bg-[#0c111d]">Admin</option>
             <option value="member" className="bg-[#0c111d]">Member</option>
             <option value="guest" className="bg-[#0c111d]">Guest</option>
@@ -174,9 +181,9 @@ export function ActivityLogView() {
             <thead>
               <tr className="border-b border-white/[0.08] bg-white/[0.02] font-mono text-[11px] font-medium tracking-wider text-slate-400 uppercase">
                 <th className="px-5 py-3.5">User / Session</th>
-                <th className="px-4 py-3.5">Status</th>
+                <th className="px-4 py-3.5">Role</th>
                 <th className="px-4 py-3.5">Action</th>
-                <th className="px-4 py-3.5">Page / Project</th>
+                <th className="px-4 py-3.5">Website / Page</th>
                 <th className="px-4 py-3.5">Duration</th>
                 <th className="px-4 py-3.5">Device</th>
                 <th className="px-5 py-3.5 text-right">Timestamp</th>

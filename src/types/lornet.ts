@@ -1,6 +1,28 @@
-export type UserRole = 'super_admin' | 'admin' | 'member' | 'guest'
+export type UserRole = 'owner' | 'admin' | 'member' | 'guest'
 
-export type ProjectStatus = 'Live' | 'Beta' | 'Maintenance' | 'Archived'
+export type ProjectStatus =
+  | 'Up'
+  | 'Down'
+  | 'Maintenance'
+  | 'Beta'
+  | 'Live'
+  | 'Archived'
+
+export type PingState = 'idle' | 'checking' | 'up' | 'down'
+
+export interface PingCheckRecord {
+  at: string
+  ok: boolean
+  ms: number | null
+}
+
+export interface ProjectPingInfo {
+  state: PingState
+  label: string
+  lastCheckedAt: string | null
+  responseTimeMs: number | null
+  history: PingCheckRecord[]
+}
 
 export type ProjectCategory =
   | 'Web Apps'
@@ -23,8 +45,7 @@ export interface Project {
   accent: AccentTheme
   featured?: boolean
   version: string
-  uptime: string
-  monthlyVisits: number
+  visits: number
   createdAt: string
   updatedAt: string
 }
@@ -59,7 +80,7 @@ export interface AdminGrant {
   grantedBy: string
   grantedAt: string
   lastActiveAt: string
-  role: 'super_admin' | 'admin'
+  role: 'owner' | 'admin'
 }
 
 export type ActivityActionType =
@@ -75,6 +96,7 @@ export type ActivityActionType =
   | 'Admin Delete'
   | 'Role Granted'
   | 'Role Revoked'
+  | 'Ping Check'
 
 export interface ActivityLogEntry {
   id: string
@@ -88,20 +110,6 @@ export interface ActivityLogEntry {
   sessionDurationSec: number
   referrer: string
   device: 'Desktop' | 'Mobile' | 'Tablet'
-}
-
-export interface TrafficDataPoint {
-  label: string
-  visitors: number
-  sessions: number
-  pageViews: number
-}
-
-export interface ReferralSource {
-  source: string
-  visitors: number
-  share: number
-  color: string
 }
 
 export interface ToastItem {

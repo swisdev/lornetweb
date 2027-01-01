@@ -19,7 +19,7 @@ import { TrafficOverview } from './TrafficOverview'
 export function AdminPortal() {
   const {
     session,
-    isSuperAdmin,
+    isOwner,
     adminTab,
     setAdminTab,
     setView,
@@ -37,12 +37,12 @@ export function AdminPortal() {
   }[] = [
     {
       id: 'overview',
-      label: 'Traffic Scanner',
+      label: 'Overview',
       icon: BarChart3,
     },
     {
       id: 'projects',
-      label: 'Projects CRUD',
+      label: 'Websites',
       icon: FolderKanban,
       badge: projects.length,
     },
@@ -54,10 +54,10 @@ export function AdminPortal() {
     },
     {
       id: 'roles',
-      label: 'Admin Roles',
+      label: 'Admin Access',
       icon: Users2,
-      badge: isSuperAdmin ? admins.length : undefined,
-      locked: !isSuperAdmin,
+      badge: isOwner ? admins.length : undefined,
+      locked: !isOwner,
     },
   ]
 
@@ -81,7 +81,7 @@ export function AdminPortal() {
                   Admin Portal
                 </p>
                 <p className="font-mono text-[10px] text-slate-400">
-                  RBAC Protected
+                  Lornet Console
                 </p>
               </div>
             </div>
@@ -99,11 +99,7 @@ export function AdminPortal() {
                     if (item.locked) return
                     setAdminTab(item.id)
                   }}
-                  title={
-                    item.locked
-                      ? 'Restricted to Super Admin owner account'
-                      : undefined
-                  }
+                  title={item.locked ? 'Restricted to Owner account' : undefined}
                   className={`relative flex shrink-0 items-center justify-between gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-[13px] font-medium transition ${
                     item.locked
                       ? 'cursor-not-allowed text-slate-500 opacity-75'
@@ -155,7 +151,7 @@ export function AdminPortal() {
               className="glass-btn-secondary mt-2.5 inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-medium"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              Back to Public Hub
+              Back to Hub
             </button>
           </div>
         </aside>
