@@ -100,7 +100,7 @@ export function ProjectCard({
       }}
       className="h-full"
     >
-      <GlassCard tilt sheen className="group flex h-full flex-col p-4">
+      <GlassCard tilt className="group flex h-full flex-col p-4">
         <div
           role="button"
           tabIndex={0}

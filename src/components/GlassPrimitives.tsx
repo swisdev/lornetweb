@@ -53,18 +53,16 @@ interface GlassCardProps {
   children: ReactNode
   className?: string
   tilt?: boolean
-  sheen?: boolean
   onClick?: () => void
 }
 
 /**
- * Frosted glass card with optional subtle magnetic tilt and diagonal sheen sweep.
+ * Frosted glass card with optional subtle magnetic tilt and pointer highlight.
  */
 export function GlassCard({
   children,
   className = '',
   tilt = false,
-  sheen = true,
   onClick,
 }: GlassCardProps) {
   const cardRef = useRef<HTMLDivElement>(null)
@@ -100,7 +98,7 @@ export function GlassCard({
       onMouseMove={handleMove}
       onMouseLeave={handleLeave}
       onClick={onClick}
-      className={`glass-card ${sheen ? 'glass-sheen' : ''} rounded-2xl will-change-transform ${className}`}
+      className={`glass-card rounded-2xl will-change-transform ${className}`}
       style={{
         transition:
           'transform 260ms cubic-bezier(0.22, 1, 0.36, 1), border-color 280ms ease, box-shadow 320ms ease',

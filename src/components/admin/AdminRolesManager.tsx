@@ -20,7 +20,7 @@ export function AdminRolesManager() {
 
   if (!isSuperAdmin) {
     return (
-      <GlassCard sheen={false} className="flex flex-col items-center p-12 text-center">
+      <GlassCard className="flex flex-col items-center p-12 text-center">
         <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-amber-300/25 bg-amber-400/10 text-amber-200">
           <Lock className="h-5 w-5" />
         </div>
@@ -79,7 +79,7 @@ export function AdminRolesManager() {
       </div>
 
       {/* Grant new admin form */}
-      <GlassCard sheen={false} className="p-5">
+      <GlassCard className="p-5">
         <h3 className="font-display text-base font-semibold text-white">
           Grant Admin Access
         </h3>

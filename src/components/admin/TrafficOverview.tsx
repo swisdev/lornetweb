@@ -205,7 +205,7 @@ export function TrafficOverview() {
         {kpis.map((kpi) => {
           const Icon = kpi.icon
           return (
-            <GlassCard key={kpi.label} sheen className="p-5">
+            <GlassCard key={kpi.label} className="p-5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-slate-400">
                   {kpi.label}
@@ -239,7 +239,7 @@ export function TrafficOverview() {
 
       {/* Primary Area Chart + Referral Breakdown */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <GlassCard sheen={false} className="p-5 lg:col-span-2">
+        <GlassCard className="p-5 lg:col-span-2">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="font-display text-base font-semibold text-white">
@@ -316,7 +316,7 @@ export function TrafficOverview() {
           </div>
         </GlassCard>
 
-        <GlassCard sheen={false} className="flex flex-col p-5">
+        <GlassCard className="flex flex-col p-5">
           <h3 className="font-display text-base font-semibold text-white">
             Referral Sources
           </h3>
@@ -367,7 +367,7 @@ export function TrafficOverview() {
 
       {/* Top Projects Bar Chart + Recent Activity Stream */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
-        <GlassCard sheen={false} className="p-5 lg:col-span-3">
+        <GlassCard className="p-5 lg:col-span-3">
           <div className="mb-4 flex items-center justify-between">
             <div>
               <h3 className="font-display text-base font-semibold text-white">
@@ -436,7 +436,7 @@ export function TrafficOverview() {
           </div>
         </GlassCard>
 
-        <GlassCard sheen={false} className="flex flex-col p-5 lg:col-span-2">
+        <GlassCard className="flex flex-col p-5 lg:col-span-2">
           <div className="mb-3 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Activity className="h-4 w-4 text-sky-300" />

@@ -21,7 +21,7 @@ export function AccountBanner() {
           transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
           className="px-4 pt-4 pb-2 sm:px-6"
         >
-          <div className="glass-card glass-sheen mx-auto flex max-w-7xl flex-col items-start justify-between gap-4 rounded-2xl border-indigo-200/15 px-5 py-4 sm:flex-row sm:items-center sm:px-6">
+          <div className="glass-card mx-auto flex max-w-7xl flex-col items-start justify-between gap-4 rounded-2xl border-indigo-200/15 px-5 py-4 sm:flex-row sm:items-center sm:px-6">
             <div className="flex items-start gap-3.5">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-indigo-300/25 bg-indigo-400/12 text-indigo-200">
                 <Sparkles className="h-4 w-4" />
